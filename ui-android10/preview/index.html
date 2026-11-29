@@ -298,6 +298,7 @@ async function boot(){
   $('#start').onclick=start; $('#stop').onclick=stop; $('#refresh').onclick=refresh;
   $('#settle').oninput=e=>{ clearTimeout(settle_t); settle_t=setTimeout(()=>cmd('settle '+e.target.value),350); };
   $('#scale').onchange=()=>{ if(S.on) start(); };
+  $('#profile').onchange=()=>{ S.prof=$('#profile').value; if(S.on) start(); };
   let bt=null;
   $('#bright').oninput=e=>{ $('#bl').textContent=e.target.value+'%'; clearTimeout(bt); bt=setTimeout(()=>cmd('bright '+e.target.value),300); };
   let ba=null;
@@ -329,6 +330,18 @@ async function boot(){
     $('#blog').textContent=(d.sortie||d.err||'').slice(0,1500);
     if(d.complet) $('#bres').textContent=d.complet.fps+' FPS ('+d.complet.ms+' ms/frame)';
   };
+  /* une session vit deja ? on s'y rattache : ouvrir l'URL suffit */
+  try{
+    const st=await j('/session');
+    if(st.alive){
+      S.on=true; S.w=st.w; S.h=st.h; S.prof=st.profile||S.prof; $('#profile').value=S.prof;
+      $('#dim').textContent=st.w+'×'+st.h+' @'+st.density+'x';
+      $('#off').style.display='none'; $('#start').disabled=true; $('#stop').disabled=false;
+      $('#note').textContent='session '+st.profile+' reprise';
+      log('session deja ouverte : '+st.profile+' '+st.w+'x'+st.h+' — les gestes la pilotent.');
+      paint(); refresh(); return;
+    }
+  }catch(e){}
   log('pret. profil '+S.prof+' — « Demarrer » pour lancer la session.');
 }
 let settle_t=null;
