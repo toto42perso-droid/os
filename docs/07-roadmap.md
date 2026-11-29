@@ -24,6 +24,22 @@ injecter de touche, pour la même raison — `dshell_event` ne consomme pas
 `DR_EV_KEY`.  On peut donc piloter les scènes, les tuiles et les gestes depuis
 un onglet, pas encore y écrire du texte.  Ce n'est pas un manque de la page.
 
+## Dalles resistives (simple-touch) refusées
+
+`shell/main.c:touch_open` ne retient un `/dev/input/event*` que s'il déclare
+**les deux** `ABS_MT_POSITION_X` et `ABS_MT_POSITION_Y`.  Une dalle resistive
+bon marché — et la souris de QEMU, qui est une `virtio-tablet` en `ABS_X`/`ABS_Y`
+avec `BTN_LEFT` — est donc refermée, et le shell tourne « rendu seul ».  C'est
+écrit dans `docs/device-bringup.md` plutôt que d'être une surprise au branchement.
+
+* à faire : un deuxieme cas dans `touch_open` (`ABS_X` + `BTN_TOUCH`, ou
+  `ABS_X` + `BTN_LEFT` ramené a `BTN_TOUCH`), une échelle lue sur `EVIOCGABS`
+  des deux axes, et `touch_read` qui remplit le meme `DrEvent` sans slot ;
+* vérification : `sudo modprobe uinput` puis un script qui crée un périphérique
+  `ABS_X/ABS_Y/BTN_TOUCH`, `droid-shell --fb /dev/fb0` dans QEMU avec
+  `-device virtio-tablet-device` : un clic doit ouvrir le tiroir.  Sans
+  ce périphérique, le test honnête est `evtest` sur la carte.
+
 ## Notifications : pas de tuyau
 
 `dshell_new` pose trois notifications d'amorce ; aucune appli ne peut en pousser.

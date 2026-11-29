@@ -10,7 +10,7 @@ comment l'image est fabriquée, ce que l'init lance, et comment diagnostiquer un
 |---|---|---|
 | un framebuffer 32 bits RGBA `0:8:8:8:8` | `dr_fb_open` force `FBIOPUT_VSCREENINFO` ; `fb-reset.sh` le prépare avant | le shell refuse de démarrer et le dit |
 | page-flip | `FBIOPAN_DISPLAY` ; repli `memcpy` + `FBIOPAN` sur `yres_virtual` | un plaquage de 8 Mo par image à 1080p (mesuré) |
-| événements tactiles | `poll` sur chaque `/dev/input/event*` déclarant `ABS_MT_POSITION_X` (ou `ABS_X`+`BTN_TOUCH`) | message sur stderr, rendu seul |
+| événements tactiles | `poll` sur chaque `/dev/input/event*` déclarant **les deux** `ABS_MT_POSITION_X` **et** `ABS_MT_POSITION_Y` (`touch_open`) | message sur stderr, rendu seul |
 | clavier | `EVIOCGKEY` pour l'état des touches (utilisé par les applis de saisie) | silencieux |
 | batterie | `/sys/class/power_supply/*/capacity` (+ `status`) | l'état vient de `DROID_BRIGHT`/valeurs par défaut |
 | luminosité | première entrée de `/sys/class/backlight`, `max_brightness` mis à l'échelle | rien n'est écrit (développement) — `DROID_BACKLIGHT=0` force ce silence |
@@ -164,7 +164,7 @@ KERNEL=="event*",GROUP="input",MODE="0660"
 | écran à l'envers / de travers | `cat /sys/class/graphics/fb0/virtual_size` | `fb-reset.sh 1 /dev/fb0` (rotation 0..3) — ou `DROID_ROTATE=1` dans l'init |
 | texte en carrés | le caractère n'est pas dans le sous-ensemble | `python3 scripts/check-assets.py` le nomme ; relancer `make assets` |
 | icônes absentes (zones vides) | `drshot --list-icons 0` doit annoncer 235 | le nom cité dans le code est inexistant : `make check` le dit |
-| tactile qui ne fait rien | `evtest /dev/input/event1` montre des `ABS_MT_*` ? | si `BTN_TOUCH` seulement, le shell accepte aussi (simple-touch) ; sinon `CONFIG_INPUT_TOUCHSCREEN`/pilote |
+| tactile qui ne fait rien | `evtest /dev/input/event1` montre des `ABS_MT_*` ? | un écran resistif qui ne déclare que `ABS_X`+`BTN_TOUCH` est **refermé** (`touch_open` n'accepte que le multi-touch) : voir `docs/07-roadmap.md` ; sinon c'est le pilote (`CONFIG_INPUT_TOUCHSCREEN`) |
 | clavier USB muet dans les champs | l'appli a-t-elle un pavé ? (Navigateur, Éditeur, Téléchargements, Bureau distant oui) | le shell ne route pas encore `DR_EV_KEY` vers une saisie partagée — `docs/07-roadmap.md` |
 | scintillement / bandes | `yres_virtual` vaut-il `2*yres` ? | sinon le shell fait un `memcpy` plein : c'est normal mais lent, voir le fragment (`CONFIG_FB_SIMPLE`) |
 | lenteur à l'animation | `drshot --profile <dalle> --scene qs --bench 30` sur la carte | comparer au tableau de `docs/06-performance.md` ; un facteur > 4 = CPU, pas rendu |
