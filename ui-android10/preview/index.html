@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>droid-shell — apercu interactif</title>
+<style>
+/* Les couleurs/espacements viennent de tokens.json (charge au demarrage) :
+   cette page est une vitrine, le rendu vient du vrai compositeur. */
+:root{--bg:#14161a;--panel:#1e2228;--line:#2c3138;--fg:#e8eaed;--dim:#9aa0a6;--acc:#8ab4f8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:16px;margin:0;font-weight:600}
+header .sub{color:var(--dim);font-size:12px}
+main{display:flex;gap:18px;padding:18px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:12px;min-width:250px;max-width:330px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{font-size:12px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+button{background:#262b32;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}
+select{background:#262b32;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px;font:inherit;font-size:12px}
+.stage{position:relative;line-height:0;background:#000;border-radius:14px;overflow:hidden;box-shadow:0 18px 50px #0008;cursor:crosshair}
+.stage img{max-width:100%;height:auto;display:block;user-select:none}
+.stage.busy::after{content:"rendu…";position:absolute;top:8px;right:8px;background:#000c;color:#fff;font-size:11px;padding:3px 7px;border-radius:6px;line-height:1.4}
+.stat{font-variant-numeric:tabular-nums}
+.stat b{color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td{padding:3px 0;border-bottom:1px solid var(--line);color:var(--dim)}
+td:last-child{text-align:right;color:var(--fg);font-variant-numeric:tabular-nums}
+.log{max-height:150px;overflow:auto;font:11px/1.5 ui-monospace,Menlo,monospace;color:var(--dim);white-space:pre-wrap}
+input[type=range]{width:100%}
+.hint{font-size:11px;color:var(--dim);margin:6px 0 0}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <h1>droid-shell — apercu interactif</h1>
+  <span class="sub">chaque image est un rendu reel de <code>build/drshot</code> (memes sources que la cible) ;
+  cliquer sur l'ecran = un aller-retour <code>POST /tap</code> mesure</span>
+</header>
+<main>
+  <div class="col">
+    <div class="card">
+      <h2>Profil</h2>
+      <div class="row" id="profiles"></div>
+      <p class="hint" id="profinfo"></p>
+    </div>
+    <div class="card">
+      <h2>Scene</h2>
+      <div class="row" id="scenes"></div>
+      <h2 style="margin-top:12px">Application</h2>
+      <div class="row"><select id="app"><option value="—">— shell uniquement —</option></select></div>
+      <h2 style="margin-top:12px">Theme</h2>
+      <div class="row">
+        <button id="dark" class="on">sombre</button><button id="light">clair</button>
+        <button id="replay" title="rejouer les gestes">rejouer</button>
+        <button id="reset" title="vider la pile de gestes">reset</button>
+      </div>
+      <p class="hint">Les gestes sont rejoues a chaque rendu : la pile modelise l'etat du shell
+      (activation d'un interrupteur, changement d'onglet…) et reste fidele au rendu sur cible.</p>
+    </div>
+    <div class="card">
+      <h2>Etat courant</h2>
+      <table id="state"></table>
+    </div>
+  </div>
+
+  <div class="col" style="min-width:300px;flex:1;max-width:none">
+    <div class="stage" id="stage"><img id="shot" alt="rendu"></div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <span class="stat">aller-retour : <b id="rt">—</b> ms</span>
+        <span class="stat">surface : <span id="dim">—</span></span>
+        <span class="stat">rendu : <span id="rsize">—</span></span>
+      </div>
+      <p class="hint" id="note"></p>
+    </div>
+    <div class="card">
+      <h2>Micro-banc d'essai (rendu reel, meme binaire)</h2>
+      <div class="row" style="align-items:center">
+        <select id="bscene"></select>
+        <button id="brun">lancer 90 frames</button>
+        <span class="stat" id="bres"></span>
+      </div>
+      <div class="log" id="blog"></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h2>Journal</h2>
+      <div class="log" id="log"></div>
+    </div>
+    <div class="card">
+      <h2>Glisser (debug geste)</h2>
+      <label class="hint" style="display:block">orientation</label>
+      <div class="row"><button data-g="up">haut</button><button data-g="down">bas</button><button data-g="left">gauche</button><button data-g="right">droite</button></div>
+      <label class="hint" style="display:block;margin-top:8px">amortissement (pixels)</label>
+      <input type="range" id="gd" min="40" max="600" value="260">
+      <p class="hint">Utile pour ouvrir le volet de notifications ou changer de page d'accueil.</p>
+    </div>
+    <div class="card">
+      <h2>Sources</h2>
+      <p class="hint"><a href="/tokens">design/tokens.json</a> · <a href="/apps">registre des applis</a> ·
+      <a href="/bench?frames=90">/bench?frames=90</a></p>
+    </div>
+  </div>
+</main>
+<script>
+const S={profile:'phone-1080',scene:'home',app:'—',light:0,gests:[],taps:[],meta:{w:1080,h:1920,d:3}};
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const log=t=>{$('#log').textContent=(t+'\n'+$('#log').textContent).slice(0,4000)};
+const dims={};
+function prof(){return dims[S.profile]||{w:1080,h:1920,d:3}}
+function params(){
+  const p={profile:S.profile,scene:S.scene,light:String(S.light),settle:'16'};
+  if(S.app!=='—')p.app=S.app;
+  p.tap=S.taps.slice(); p.drag=S.gests.slice();
+  return p;
+}
+function qs(p){const u=new URLSearchParams();for(const k in p){(Array.isArray(p[k])?p[k]:[p[k]]).forEach(v=>u.append(k,v))}return u}
+async function show(p){
+  $('#stage').classList.add('busy');
+  const t0=performance.now();
+  const r=await fetch('/shot?'+qs(p));
+  if(!r.ok){const e=await r.json().catch(()=>({err:r.statusText}));log('ERREUR '+JSON.stringify(e));$('#stage').classList.remove('busy');return}
+  const blob=await r.blob();
+  const old=$('#shot').src; $('#shot').src=URL.createObjectURL(blob); if(old)URL.revokeObjectURL(old);
+  $('#rt').textContent=(performance.now()-t0).toFixed(0);
+  $('#dim').textContent=prof().w+'×'+prof().h+' @'+prof().d+'x';
+  $('#rsize').textContent=(blob.size/1024).toFixed(0)+' Ko';
+  $('#note').textContent=decodeURIComponent(r.headers.get('X-Note')||'');
+  $('#profinfo').textContent=prof().w+'×'+prof().h+' px · densite '+prof().d+' (1 dp = '+(prof().d)+' px)';
+  $('#stage').classList.remove('busy');
+  state(p);
+}
+function state(p){
+  const rows=[['profil',S.profile],['scene',p.app&&p.app!=='—'?p.app:S.scene],['theme',S.light?'clair':'sombre'],
+    ['gestes empiles',(p.tap||[]).length+' tap'+((p.gests||[]).length?' / '+(p.gests||[]).length+' glisser':'')],
+    ['resolution',prof().w+'×'+prof().h],['duree',$('#rt').textContent+' ms']];
+  $('#state').innerHTML=rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+}
+async function boot(){
+  const a=await (await fetch('/apps')).json();
+  Object.assign(dims,a.profiles);
+  $('#profiles').innerHTML=Object.keys(a.profiles).map(k=>`<button data-p="${k}" class="${k===S.profile?'on':''}">${k}</button>`).join('');
+  $('#scenes').innerHTML=a.scenes.map(k=>`<button data-s="${k}" class="${k===S.scene?'on':''}">${k}</button>`).join('');
+  $('#bscene').innerHTML=a.scenes.map(k=>`<option ${k==='home'?'selected':''}>${k}</option>`).join('');
+  $('#app').innerHTML+=a.apps.map(x=>`<option value="${x.i}">${x.label} (${x.i})</option>`).join('');
+  $$('[data-p]').forEach(b=>b.onclick=()=>{S.profile=b.dataset.p;S.taps=[];S.gests=[];$$('[data-p]').forEach(x=>x.classList.toggle('on',x===b));show(params())});
+  $$('[data-s]').forEach(b=>b.onclick=()=>{S.scene=b.dataset.s;S.app='—';$('#app').value='—';S.taps=[];S.gests=[];$$('[data-s]').forEach(x=>x.classList.toggle('on',x===b));show(params())});
+  $('#app').onchange=e=>{S.app=e.target.value;S.taps=[];S.gests=[];show(params())};
+  $('#dark').onclick=()=>{S.light=0;$('#dark').classList.add('on');$('#light').classList.remove('on');show(params())};
+  $('#light').onclick=()=>{S.light=1;$('#light').classList.add('on');$('#dark').classList.remove('on');show(params())};
+  $('#replay').onclick=()=>show(params());
+  $('#reset').onclick=()=>{S.taps=[];S.gests=[];log('gestes effaces');show(params())};
+  $$('[data-g]').forEach(b=>b.onclick=()=>{
+    const w=prof().w,h=prof().h,d=+$('#gd').value,o={up:[w/2,h*0.8,w/2,h*0.8-d],down:[w/2,h*0.22,w/2,h*0.22+d],
+      left:[w*0.85,h*0.55,w*0.85-d,h*0.55],right:[w*0.15,h*0.55,w*0.15+d,h*0.55]}[b.dataset.g];
+    S.gests.push(`${o[0]|0},${o[1]|0}:${o[2]|0},${o[3]|0}`);log('glisser '+b.dataset.g+' '+S.gests[S.gests.length-1]);show(params())});
+  $('#stage').onclick=async e=>{
+    const im=$('#shot'),r=im.getBoundingClientRect();
+    const x=Math.round((e.clientX-r.left)/r.width*prof().w), y=Math.round((e.clientY-r.top)/r.height*prof().h);
+    S.taps.push(x+','+y); log('tap '+x+','+y+'  ('+S.taps.length+' empiles)'); await show(params());
+  };
+  $('#brun').onclick=async()=>{
+    $('#blog').textContent='calcul…';
+    const j=await (await fetch('/bench?frames=90&profile='+S.profile+'&scene='+$('#bscene').value)).json();
+    $('#blog').textContent=(j.sortie||j.err||'').slice(0,1500);
+    if(j.complet)$('#bres').textContent=j.complet.fps+' FPS moy ('+j.complet.ms+' ms/frame)';
+  };
+  await show(params());
+}
+boot().catch(e=>log('ERR '+e));
+</script>
+</body>
+</html>

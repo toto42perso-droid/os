@@ -1,0 +1,7 @@
+# artefacts de construction (regeneres par make)
+ui-android10/native/build/
+__pycache__/
+*.pyc
+*.o
+*.a
+

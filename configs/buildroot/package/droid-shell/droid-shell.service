@@ -1,0 +1,25 @@
+# Meme contrat que S90droid : un seul proprietaire du framebuffer, relance en
+# cas de panne, journal sur la sortie standard.
+[Unit]
+Description=Composeur DroidOS (framebuffer)
+After=systemd-udevd.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+Environment=DROID_FB=/dev/fb0
+Environment=DROID_ASSETS=/usr/share/droid
+# le menu d'alimentation a le droit d'eteindre la carte (sinon il se contente
+# de sortir, et le superviseur relance pour un redemarrage)
+Environment=DROID_POWER_OK=1
+ExecStartPre=-/usr/bin/fb-reset.sh 0 /dev/fb0
+ExecStartPre=-/bin/systemctl stop getty@tty1.service
+ExecStart=/usr/bin/droid-shell --fb /dev/fb0
+Restart=on-failure   # code 1 = redemarrage demande : on relance
+RestartSec=1
+TTYVTDisallocate=yes
+StandardInput=tty-force
+TTYPath=/dev/tty1
+
+[Install]
+WantedBy=multi-user.target

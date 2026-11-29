@@ -1,0 +1,11 @@
+# Arbre external DroidOS : le paquet droid-shell, plus les outils
+# que l'on installe dans /usr/share/droid pour pouvoir degager le VT.
+if BR2_PACKAGE_DROID_SHELL
+
+config BR2_PACKAGE_DROID_TOOLS
+    bool "outils de console (fb-reset, drshot, scripts)"
+    default y
+    help      Copie configs/buildroot/overlay dans le rootfs : fb-reset.sh,
+              l'enregistrement d'etat dans /run/droid, le script de test.
+
+endif
