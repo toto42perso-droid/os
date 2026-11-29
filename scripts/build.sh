@@ -50,24 +50,35 @@ cas() {
                             make -C "$NAT" install DESTDIR="$DEST" PREFIX=/usr
                             echo "== installé dans $DEST/usr" ;;
         qemu)               [ -d "$BR" ] || {
-                                  echo "Buildroot non trouvé.  Renseigne BR=/chemin/buildroot"
+                                  echo "Buildroot non trouve.  Renseigne BR=/chemin/buildroot"
                                   echo "ou : git clone --depth 1 https://git.buildroot.net/buildroot /tmp/buildroot"
                                   exit 4
                               }
-                              OUT=$BR/output-droid
-                              EXT=$BR/droid-external
-                              rm -rf "$EXT"; mkdir -p "$OUT" "$EXT"
-                              cp -a "$RACINE/configs/buildroot/." "$EXT/" || exit 4
-                              echo "# arbre external prepare dans $EXT"
-                              echo "# les deux etapes, a lancer a la main (elles durent plusieurs minutes) :"
-                              echo "make -C $BR O=$OUT BR2_EXTERNAL=$EXT droid_shell_qemu_defconfig"
-                              echo "make -C $BR O=$OUT -j$JOBS"
-                              echo "# puis, dans le guest, /dev/fb0 vient de ramfb :"
-                              echo "qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -nographic \\"
-                              echo "  -kernel $OUT/images/Image \\"
-                              echo "  -append 'rootwait root=/dev/vda console=ttyAMA0' \\"
-                              echo "  -drive file=$OUT/images/rootfs.ext4,format=raw,id=hd0 \\"
-                              echo "  -device virtio-blk-device,drive=hd0 -device ramfb"
+                              EXT=$RACINE/configs/buildroot      # l'arbre external reste EN PLACE :
+                              OUT=${OUT:-$BR/output-droid}       # son paquet droid-shell pointe sur le depot
+                              [ -f "$BR/Makefile" ] || { echo "BR=$BR ne ressemble pas a un arbre Buildroot" >&2; exit 4; }
+                              mkdir -p "$OUT"
+                              cat <<EOF
+# L'arbre external n'est PAS copie : le paquet droid-shell lit les sources a
+# \$BR2_EXTERNAL_DROID_PATH/../ui-android10/native, donc copier configs/buildroot
+# seul casserait le chemin.  On le pointe en place, dans le depot.
+make -C $BR O=$OUT BR2_EXTERNAL=$EXT droid_shell_qemu_defconfig
+make -C $BR O=$OUT -j$JOBS
+
+# Affichage du guest : ramfb => /dev/fb0, et il faut une fenetre (-display),
+# sinon le shell demarre sur un framebuffer que personne ne voit.
+# Sans serveur X sur l'hote : remplacer -display gtk par -display none, et
+# partager un dossier pour recuperer les captures de drshot (voir docs).
+qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -smp 2 \\
+  -display gtk -serial mon:stdio \\
+  -kernel $OUT/images/Image \\
+  -append 'rootwait root=/dev/vda console=ttyAMA0' \\
+  -drive file=$OUT/images/rootfs.ext4,format=raw,id=hd0 \\
+  -device virtio-blk-device,drive=hd0 -device ramfb
+
+# Re-essayer l'interface seule, sans refaire toute l'image :
+#   make -C $BR O=$OUT droid-shell-rebuild       (puis relancer QEMU)
+EOF
                               ;;
         help|--help|-h)     sed -n '2,20p' "$0"; ;;
         *)                  echo "mode inconnu : $1  (voir ./scripts/build.sh help)" >&2; exit 2 ;;

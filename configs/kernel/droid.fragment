@@ -54,3 +54,22 @@ CONFIG_ZRAM=y
 CONFIG_PANIC_TIMEOUT=5
 CONFIG_PRINTK_TIME=y
 CONFIG_SLUB_DEBUG=n
+
+# --- QEMU virt (essai en machine virtuelle) ---------------------------------
+# ramfb est presente par QEMU comme un "bochs dispi" : sans DRM_BOCHS, aucun
+# /dev/fb0 n'apparait dans le guest et le shell refuse de demarrer (c'est son
+# droit).  Ces lignes sont inoffensives sur une carte reelle (le pilote ne
+# trouve pas le peripherite) mais inutiles hors VM : a retirer d'un fragment de
+# production pour economiser 300 Ko de noyau.
+CONFIG_DRM_BOCHS=y
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_EXT4_FS=y
+CONFIG_TMPFS=y
+CONFIG_FHANDLE=y                # systemd le exige
+# partage de dossier pour recuperer les captures sans reseau :
+#   -fsdev local,id=fs,path=$PWD/shares,security_model=none -device virtio-9p-device,fsdev=fs,mnt_tag=share
+#   dans le guest : mount -t 9p -o trans=virtio share /mnt
+CONFIG_NET_9P=y
+CONFIG_NET_9P_VIRTIO=y

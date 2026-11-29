@@ -12,7 +12,9 @@ BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_DROID_PATH)/board/linux.f
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
 BR2_TARGET_ROOTFS_CPIO=y
 BR2_TARGET_ROOTFS_EXT4=y
-BR2_TARGET_ROOTFS_EXT4_SIZE_MB=96
+# 96 Mo ne suffisent des qu'on active mpv+ffmpeg+python3 (yt-dlp) :
+# l'image de refait 256, tailles en Ko sur la carte, c'est le noyau qui decide.
+BR2_TARGET_ROOTFS_EXT4_SIZE_MB=256
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_DROID_PATH)/board/overlay"
 
 BR2_TARGET_GENERIC_GETTY=y

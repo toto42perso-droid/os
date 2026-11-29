@@ -58,16 +58,27 @@ amont, et elles restent des démons : l'interface ne dessine que leur état.
 
 ```sh
 git clone --depth 1 https://git.buildroot.net/buildroot ~/br
-cp -a configs/buildroot ~/br/droid-external
-make -C ~/br O=~/br/out BR2_EXTERNAL=~/br/droid-external droid_shell_qemu_defconfig
+OS=$PWD                                   # la racine de ce depot
+make -C ~/br O=~/br/out BR2_EXTERNAL=$OS/configs/buildroot droid_shell_qemu_defconfig
 make -C ~/br O=~/br/out -j"$(nproc)"
 
-qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -nographic \
+qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -smp 2 \
+  -display gtk -serial mon:stdio \
   -kernel ~/br/out/images/Image \
   -append 'rootwait root=/dev/vda console=ttyAMA0' \
   -drive file=~/br/out/images/rootfs.ext4,format=raw,id=hd0 \
   -device virtio-blk-device,drive=hd0 -device ramfb
 ```
+
+**`BR2_EXTERNAL` pointe sur `configs/buildroot` en place, on ne le copie pas.**
+Le paquet `droid-shell` lit ses sources dans `$(BR2_EXTERNAL_DROID_PATH)/../ui-android10/native` :
+copier l'arbre external seul dans l'arbre Buildroot casserait ce chemin (et
+Buildroot moderne l'interdit de toute façon : l'external doit être *hors* de
+son arbre).  `./scripts/build.sh qemu` imprime exactement ces commandes.
+
+Il faut **une fenêtre** pour voir l'interface : `-display gtk` (ou `sdl`).
+Avec `-nographic`, le guest a bien un `/dev/fb0` (ramfb), le shell démarre,
+mais rien n'est visible — le cas du serveur sans X est traité plus bas.
 
 `ramfb` est ce qui donne un `/dev/fb0` exploitable dans le guest : sans lui,
 QEMU n'expose aucun framebuffer et le shell refuse de démarrer (c'est le

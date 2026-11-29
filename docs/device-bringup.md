@@ -32,10 +32,14 @@ description (`external.desc`), un `Config.in`, deux defconfigs, le paquet
 
 ```sh
 git clone --depth 1 https://git.buildroot.net/buildroot ~/br
-cp -a configs/buildroot ~/br/droid-external
-make -C ~/br O=~/br/out BR2_EXTERNAL=~/br/droid-external droid_shell_qemu_defconfig
+make -C ~/br O=~/br/out BR2_EXTERNAL=$PWD/configs/buildroot droid_shell_qemu_defconfig
 make -C ~/br O=~/br/out -j"$(nproc)"
 ```
+
+On **pointe** l'arbre `external` là où il est, on ne le copie pas : le paquet
+`droid-shell` lit ses sources dans `$(BR2_EXTERNAL_DROID_PATH)/../ui-android10/native`,
+donc une copie isolée de `configs/buildroot` dans l'arbre Buildroot casse ce
+chemin (et Buildroot moderne veut justement que l'external soit hors du sien).
 
 Sur une carte, partir de `droid_shell_board_defconfig` et remplacer la
 `BR2_LINUX_KERNEL_DEFCONFIG` par celle du fabricant — le fragment, lui, reste.
@@ -51,28 +55,76 @@ paquets Buildroot ; le paquet `droid-shell` les attend simplement dans le
 
 ## QEMU, sans matériel sous la main
 
-`ramfb` est ce qui donne un vrai fichier de device :
+```sh
+git clone --depth 1 https://git.buildroot.net/buildroot ~/br
+OS=$PWD                                        # racine de ce depot
+make -C ~/br O=~/br/out BR2_EXTERNAL=$OS/configs/buildroot droid_shell_qemu_defconfig
+make -C ~/br O=~/br/out -j"$(nproc)"           # 20 a 60 min la premiere fois
+```
+
+L'arbre external **se pointe en place, il ne se copie pas** : le paquet
+`droid-shell` prend ses sources dans
+`$(BR2_EXTERNAL_DROID_PATH)/../ui-android10/native`, donc une copie isolée de
+`configs/buildroot` casserait ce chemin (et Buildroot moderne exige que
+l'external soit hors de son arbre).  `./scripts/build.sh qemu` imprime ces
+commandes avec les chemins déjà remplis.  Après un changement dans
+`ui-android10/native`, une cible suffit, sans refaire le noyau :
 
 ```sh
-qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -nographic \
+make -C ~/br O=~/br/out droid-shell-rebuild && make -C ~/br O=~/br/out
+```
+
+Puis la machine virtuelle :
+
+```sh
+qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -smp 2 \
+  -display gtk -serial mon:stdio \
   -kernel ~/br/out/images/Image \
   -append 'rootwait root=/dev/vda console=ttyAMA0' \
   -drive file=~/br/out/images/rootfs.ext4,format=raw,id=hd0 \
   -device virtio-blk-device,drive=hd0 -device ramfb
 ```
 
-Sans `-device ramfb`, QEMU n'expose aucun framebuffer : le shell refuse de
-démarrer, et c'est le comportement correct.  Dans le guest, `ls /dev/fb0` et
-`fbset` répondent ; `drshot` est installé, donc :
+Trois morceaux de cette ligne, et chacun manque à une panne précise :
+
+* `-device ramfb` donne le framebuffer.  QEMU le présente comme un *bochs
+  dispi* : sans `CONFIG_DRM_BOCHS=y` (posé par `configs/kernel/droid.fragment`),
+  aucun `/dev/fb0` n'apparait et le shell refuse de démarrer — comportement
+  correct, pas une régression ;
+* `-display gtk` (ou `sdl`) **ouvre la fenêtre**.  Avec `-nographic` seul, le
+  shell tourne sur un framebuffer que personne ne voit : la console répond,
+  l'écran reste noir, et on accuse le compositeur ;
+* `-serial mon:stdio` garde la console dans le terminal : c'est là que le shell
+  écrit ses messages d'erreur, puis le décompte `N frames, X compositions, Y
+  sautées` à la sortie (Ctrl-C).
+
+Dans le guest : `ls /dev/fb0`, `fbset`, `size /usr/bin/droid-shell`, et la
+commande de contrôle :
 
 ```sh
 drshot --profile phone-1080 --scene home --out /tmp/guest.png
-md5sum /tmp/guest.png          # a comparer au rendu de l'hote, meme commande
+md5sum /tmp/guest.png
+```
+
+Sur un hôte **sans serveur X**, pas de fenêtre : `-display none`, et un dossier
+partagé pour faire sortir les images :
+
+```sh
+qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512 -display none -serial mon:stdio \
+  -fsdev local,id=fs,path=$PWD/shares,security_model=none \
+  -device virtio-9p-device,fsdev=fs,mnt_tag=share \
+  -kernel ~/br/out/images/Image -append 'rootwait root=/dev/vda console=ttyAMA0' \
+  -drive file=~/br/out/images/rootfs.ext4,format=raw,id=hd0 \
+  -device virtio-blk-device,drive=hd0 -device ramfb
+# guest : mkdir -p /mnt && mount -t 9p -o trans=virtio share /mnt
+#         drshot --profile phone-1080 --scene home --out /mnt/guest.png
+# hote  : md5sum shares/guest.png
 ```
 
 Un `md5sum` identique entre l'hôte x86-64 et le guest ARM prouve que le
 compositeur est **déterministe et porteur** — c'est le test de non-régression le
 plus fort du dépôt, et il ne demande aucun écran.
+
 
 ## Ce que lance l'init
 
