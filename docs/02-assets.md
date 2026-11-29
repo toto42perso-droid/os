@@ -52,7 +52,10 @@ index : `dr_icon_index("wifi")` renvoie l'entrée, et `dr_icon_draw_in(surface,
 `grep -c '^\S\+	t'` compte les icônes. Pas de zlib, pas de XML, pas de
 dépendance.
 
-## `roboto.drp` — 1 029 glyphes en 752 Ko (107 Ko compressés)
+## `roboto.drp` — 752 Ko (107 Ko compressés), 1 029 tracés
+
+Le fichier contient **343 codepoints × 3 graisses** : `make check` annonce les
+343, `grep -c '^G '` les 1 029. Ce sont les mêmes nombres vus de deux côtés.
 
 ```
 DRP1 1000

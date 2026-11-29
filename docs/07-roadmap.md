@@ -86,5 +86,5 @@ Ce que le banc de `docs/06-performance.md` désigne, dans l'ordre de gain :
 Multi-fenêtres, cloisons d'accès par application, gestionnaire de paquets,
 applications tierces signées, accessibilité (lecteur d'écran), thème par appli,
 rotation automatique pilotée par un accéléromètre.  Chacun de ces points est un
-système en soi ; les simuler dans une interface à 432 Ko serait pire que
+système en soi ; les simuler dans une interface à 436 Ko serait pire que
 l'absence.

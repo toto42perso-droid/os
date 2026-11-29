@@ -12,10 +12,11 @@ make check    # 26 unités compilées sans diagnostic, cohérence des assets, 19
 make preview  # le shell piloté depuis le navigateur (vrai compositeur, pas une maquette)
 ```
 
-Trois chiffres pour situer la bête : `libdroidui.a` **137 Ko**, `droid-shell`
-**432 Ko**, `droidapps` (les 23 applis en un seul binaire) **373 Ko**. La police
-et les icônes pèsent **107 Ko** et **16 Ko** une fois compressés. Accueil
-1080×1920 rendu en **5,1 ms** par image en composition logicielle.
+Trois chiffres pour situer la bête : `libdroidui.a` **138 Ko**, `droid-shell`
+**436 Ko**, `droidapps` (les 23 applis en un seul binaire) **373 Ko** —
+`make sizes` les redonne après chaque compilation. La police et les icônes
+pèsent **107 Ko** et **16 Ko** une fois compressés. Accueil 1080×1920 rendu en
+**5,1 ms** par image en composition logicielle.
 
 ## Ce qui est dedans
 

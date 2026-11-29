@@ -173,7 +173,7 @@ KERNEL=="event*",GROUP="input",MODE="0660"
 ## Tailles à vérifier avant de valider une image
 
 ```sh
-size /usr/bin/droid-shell /usr/bin/droidapps      # ~432 Ko et ~373 Ko non stripé
+size /usr/bin/droid-shell /usr/bin/droidapps      # ~436 Ko et ~373 Ko non stripé
 du -sh /usr/share/droid                            # ~810 Ko (police + icones + docs)
 cat /proc/meminfo | head -3                        # 512 Mo ?
 drshot --profile phone-1080 --scene home --bench 30 --out /dev/null
