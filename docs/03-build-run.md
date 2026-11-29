@@ -86,13 +86,27 @@ le dire).
 ## Aperçu interactif dans le navigateur
 
 ```sh
-make preview        # puis ouvrez l'URL annoncee
+make preview            # puis l'URL annoncee : http://0.0.0.0:8765
+make preview-check      # le meme chemin, verifie sans navigateur (19 controles)
 ```
 
-`scripts/preview-server.py` n'est **pas** un émulateur : chaque interaction
-relance `build/drshot` avec les mêmes arguments que la cible et renvoie l'image
-(`GET /shot?…`, `POST /tap`, `GET /bench?frames=90`, `GET /apps`, `GET /tokens`).
-Un aller-retour vaut une frame mesurée, affichée avec le temps réel du rendu.
+`scripts/preview-server.py` n'est **pas** un émulateur, et il y a deux façons de
+le pousser, toutes deux exécutées par `build/drshot` — les mêmes fichiers `.c`
+que dans l'image, sans X11 ni Wayland :
+
+| | ce qui est rendu | coût mesuré |
+|---|---|---|
+| **session** (défaut de la page) | un `drshot --serve` reste vivant ; la page envoie des lignes de contrôle, lit les PNG, garde l'état (scène, appli ouverte, tuiles, thème) | 13-30 ms par geste en 640x400 |
+| **capture** (`GET /shot?…`) | un `drshot` par demande, gestes empilés dans l'URL (`?scene=qs&tap=…`), rien n'est retenu entre deux | 116-128 ms par rendu complet |
+
+Le mode session est celui qui permet d'**utiliser** l'OS : un clic y est un vrai
+`DrEvent` traité par `dshell_event`, un glissement y ouvre réellement le volet.
+Le protocole de contrôle, les routes HTTP, les options `--profile`/`--size`
+equivalentes et la vérification « ce que je vois est le rendu de la cible »
+tiennent dans **`docs/08-navigateur.md`**.  Le mode capture garde la sémantique
+des options de `drshot` décrite plus haut (§ « `drshot` — la cible sans la
+cible ») : un aller-retour vaut une frame mesurée, affichée avec le temps réel
+du rendu.
 
 ## Variables d'environnement
 

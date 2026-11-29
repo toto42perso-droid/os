@@ -299,7 +299,10 @@ void shell_shade_release(DrShell *s, DrEvent *ev, float now) {
     s->shade_drag = 0;
     if (ev->type == DR_EV_TAP) { shell_shade_tap(s, ev, now); return; }
     float dy = ev->y - s->shade_drag_y0;
-    if (dy < -dr_dpi(28) && s->shade > .9f) { s->qs_target = 1; return; }
+    /* remonter le volet le replie ; le tirer encore alors qu'il est plein donne
+     * les reglages rapides (comme Android 10). */
+    if (dy < -dr_dpi(28)) { s->shade_target = 0; s->qs_target = 0; return; }
+    if (dy > dr_dpi(28) && s->shade > .9f) { s->qs_target = 1; return; }
     s->shade_target = (s->shade > .45f || ev->vy > 1200) ? 1 : 0;
 }
 void shell_shade_tap(DrShell *s, DrEvent *ev, float now) {

@@ -1,6 +1,6 @@
 # Documentation
 
-Sept documents, un par sujet.  Ils sont installés dans l'image
+Huit documents, un par sujet.  Ils sont installés dans l'image
 (`/usr/share/droid/docs`) et se lisent donc aussi dans l'application `Documents`
 de la carte — c'est pour cela qu'`make check` vérifie que chaque caractère qu'ils
 contiennent bien dans le sous-ensemble de police.
@@ -15,6 +15,7 @@ contiennent bien dans le sous-ensemble de police.
 | [05-shell-scenes.md](05-shell-scenes.md) | ordre d'empilement, barre d'état, navigation, accueil, tiroir, volet, récents, verrouillage, alimentation |
 | [06-performance.md](06-performance.md) | méthode de mesure, coût par profil/scène/appli, les trois optimisations qui ont compté, mémoire, ce qui reste cher |
 | [07-roadmap.md](07-roadmap.md) | limites assumées, chacune avec le fichier à toucher et la façon de vérifier que c'est réglé |
+| [08-navigateur.md](08-navigateur.md) | `make preview` : la session pilotable dans le navigateur, le protocole `drshot --serve`, les routes HTTP, ce que l'aperçu ne peut pas faire |
 | [device-bringup.md](device-bringup.md) | noyau, image Buildroot, QEMU, init, permissions, diagnostic système, et les `md5sum` à comparer |
 
 ## Par où commencer selon ce que vous voulez faire
@@ -22,8 +23,13 @@ contiennent bien dans le sous-ensemble de police.
 **Voir l'interface en 1 minute, sans matériel**
 
 ```sh
-make && make preview        # puis l'URL annoncee dans le navigateur
+make && make preview        # puis http://0.0.0.0:8765 dans un onglet
+make preview-check          # le verifier sans ouvrir d'onglet
 ```
+
+L'aperçu est une **session** : le shell tourne dans un processus vivant, la
+page envoie les gestes et reçoit les images (`08`).  `03` suffit pour les
+options en ligne de commande, `05` pour savoir ce que chaque geste doit faire.
 
 **Comprendre un pixel affiché** — lire dans l'ordre `01`, `02`, `05`, puis le
 code : `src/core.c` (remplissages), `src/text.c` (police), `shell/shell.c`

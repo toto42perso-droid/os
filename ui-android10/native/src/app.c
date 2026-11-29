@@ -149,6 +149,19 @@ void dr_status_read(DrStatus *st, float now) {
     st->brightness_pct = 70; st->volume_pct = 45; st->fps = 60; st->frame_ms = 6.0f;
     const char *be = getenv("DROID_BRIGHT");
     if (be) st->brightness_pct = atoi(be);
+    /* Simulation : les outils de rendu et la session du navigateur n'ont pas de
+     * batterie physique, ils pilotent l'affichage par ces variables.  C'est le
+     * meme canal que DROID_BRIGHT, et dr_status_read() les relit a chaque fois
+     * que le shell rafraichit la barre d'etat (1 s).                        */
+    const char *bb = getenv("DROID_BATTERY");
+    if (bb) {
+        int pct = atoi(bb);
+        st->battery_pct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+        const char *bc = getenv("DROID_CHARGING");
+        st->charging = bc && *bc && strcmp(bc, "0") != 0;
+    }
+    const char *bv = getenv("DROID_VOLUME");
+    if (bv) st->volume_pct = atoi(bv) < 0 ? 0 : (atoi(bv) > 100 ? 100 : atoi(bv));
 
     int v;
     static const char *cap_paths[] = {

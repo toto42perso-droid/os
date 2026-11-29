@@ -19,6 +19,11 @@ mais duplique le clavier quatre fois.
   /tmp/filtre.png` doit montrer deux entrées au lieu de vingt-trois.  Il faudra
   ajouter `--type` à `drshot`.
 
+Le corollaire pour l'aperçu navigateur (`08`) : `drshot --serve` ne sait pas
+injecter de touche, pour la même raison — `dshell_event` ne consomme pas
+`DR_EV_KEY`.  On peut donc piloter les scènes, les tuiles et les gestes depuis
+un onglet, pas encore y écrire du texte.  Ce n'est pas un manque de la page.
+
 ## Notifications : pas de tuyau
 
 `dshell_new` pose trois notifications d'amorce ; aucune appli ne peut en pousser.

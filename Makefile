@@ -2,10 +2,12 @@
 #
 #   make            build complet (bibliothèque, shell, 23 applis)
 #   make check      generateurs + controle des assets + syntaxe de chaque .c
+#                   + controle du chemin navigateur (preview-check)
 #   make assets     relance les generateurs (tokens, icones, police)
-#   make shots      rend les captures de ui-android10/preview/shots/
+#   make shots      rend les captures dans ui-android10/native/build/shots/
 #   make sizes      poids des binaires et des assets
-#   make preview    serveur d'apercu interactif (vrai compositeur, PNG a chaque tap)
+#   make preview    serveur d'apercu : une session vivante, pilotee depuis l'onglet
+#   make preview-check  le meme chemin, verifie sans navigateur (19 controles via /cmd)
 #   make install    installe dans DESTDIR (defaut: /usr/local)
 #   make clean
 #
@@ -16,7 +18,7 @@ NAT := ui-android10/native
 SCR := scripts
 PY  ?= python3
 
-.PHONY: all lib check assets shots sizes install preview qemu clean help
+.PHONY: all lib check assets shots sizes install preview preview-check qemu clean help
 
 all:     ; @$(MAKE) --no-print-directory -C $(NAT) all
 lib:     ; @$(MAKE) --no-print-directory -C $(NAT) lib
@@ -38,7 +40,10 @@ assets:
 	fi
 	@$(PY) $(SCR)/check-assets.py
 
-check: assets
+# Le controle de l'apercu fait partie de `check` : c'est le seul chemin qui
+# verifie qu'un geste de la page change reellement l'etat du shell (et que le
+# PNG de la session est bien celui que la cible composerait).
+check: assets preview-check
 	@$(MAKE) --no-print-directory -C $(NAT) check
 
 shots:
@@ -47,8 +52,13 @@ shots:
 preview: $(NAT)/build/drshot
 	@$(PY) $(SCR)/preview-server.py
 
+preview-check: $(NAT)/build/drshot
+	@$(PY) $(SCR)/preview-check.py
+
 $(NAT)/build/drshot:
 	@$(MAKE) --no-print-directory -C $(NAT) all
 
+# Le bloc de commentaires d'en-tete est la documentation des cibles : il est
+# affiche tel quel, sans le repeter ailleurs.
 help:
-	@sed -n '1,15p' Makefile
+	@awk '/^#/{sub(/^# ?/,""); print; next} NR>1{exit}' Makefile

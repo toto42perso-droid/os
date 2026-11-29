@@ -630,8 +630,11 @@ int dshell_event(DrShell *s, DrEvent *ev, float now) {
         case DR_EV_MOVE: case DR_EV_DRAG: shell_shade_drag(s, ev, now); break;
         case DR_EV_UP: case DR_EV_TAP: shell_shade_release(s, ev, now); break;
         case DR_EV_SWIPE:
-            if (ev->dy < -dr_dp(24) && s->shade > .9f) s->qs_target = 1;
-            else if (ev->dy > dr_dp(24)) s->shade_target = 0;
+            /* vers le bas = ouvrir, et basculer sur les reglages rapides quand
+             * le volet est deja plein ; vers le haut = replier.  Le test etait
+             * a l'envers : le glisser qui vient d'ouvrir le volet le refermait. */
+            if (ev->dy > dr_dp(24)) { if (s->shade > .9f) s->qs_target = 1; else s->shade_target = 1; }
+            else if (ev->dy < -dr_dp(24)) { s->shade_target = 0; s->qs_target = 0; }
             break;
         default: break;
         }

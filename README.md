@@ -8,8 +8,8 @@ sans GPU, sans cmake, sans dépendance externe**.
 
 ```
 make          # bibliothèque + shell + 23 applis + outil de rendu
-make check    # 26 unités compilées sans diagnostic + cohérence des assets
-make preview  # aperçu interactif dans le navigateur (vrai compositeur, pas une maquette)
+make check    # 26 unités compilées sans diagnostic, cohérence des assets, 19 contrôles de l'aperçu
+make preview  # le shell piloté depuis le navigateur (vrai compositeur, pas une maquette)
 ```
 
 Trois chiffres pour situer la bête : `libdroidui.a` **137 Ko**, `droid-shell`
@@ -24,7 +24,7 @@ et les icônes pèsent **107 Ko** et **16 Ko** une fois compressés. Accueil
 | `ui-android10/design/` | `tokens.json` : source unique des couleurs, typos, formes, durées Material |
 | `ui-android10/icons/svg/` | 235 tracés vectoriels (Material Design Icons, Apache-2.0) |
 | `ui-android10/native/` | **tout le code** : `include/`, `src/` (kit UI), `shell/` (lanceur), `apps/`, `tools/`, `assets/` |
-| `ui-android10/preview/` | page d'aperçu servie par `scripts/preview-server.py` |
+| `ui-android10/preview/` | page de pilotage servie par `scripts/preview-server.py` (`make preview`) |
 | `scripts/` | générateurs d'assets, contrôle d'assets, `build.sh`, serveur d'aperçu |
 | `configs/` | arbre `external` Buildroot, fragment de noyau, scripts de bring-up |
 | `third_party/roboto/` | les trois TTF Roboto dont est tiré le sous-ensemble de glyphs |

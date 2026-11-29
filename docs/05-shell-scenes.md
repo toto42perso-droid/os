@@ -69,8 +69,12 @@ qui tapent sur de vraies données.
 
 ## Volet de notifications, réglages rapides
 
-Un glissement depuis le haut ouvre le volet ; un second glissement vers le bas
-bascule sur les réglages rapides.  Trois notifications d'amorce sont posées par
+Un glissement **vers le bas** depuis la barre d'état ouvre le volet ; un
+glissement vers le bas alors qu'il est plein bascule sur les réglages rapides, un
+glissement vers le haut replie l'ensemble (`shell_shade_release`, puis
+`shell_qs_release` pour le panneau étendu).  Ces trois seuils sont mesurables
+sans doigt : `docs/08-navigateur.md` donne la suite de `drag` qui les déclenche
+et le `state` qui confirme lequel est ouvert.  Trois notifications d'amorce sont posées par
 `dshell_new` (système, stockage, réseau) avec pour chacune une icône, deux
 lignes, un horodatage, une action et une progression éventuelle : **le shell
 n'expose pas de tuyau de notifications aux applis**, c'est un état de
