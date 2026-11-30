@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+config BR2_PACKAGE_DROID_SHELL
+    bool "droid-shell (interface DroidOS sur framebuffer)"
+    help      Composeur logiciel ecrit pour cette image : RGBA8888 sur
+              /dev/fb0, sans X11, sans Wayland, sans GPU, sans libc graphique.
+              Installe /usr/bin/droid-shell (accueil, barre d'etat, volet de
+              notifications, pave rapide, recentes, verrouillage), les applis
+              sous forme d'un binaire unique /usr/bin/droidapps et les assets
+              vectoriels (police Roboto subsetee + icones Material) sous
+              /usr/share/droid.
+
+              https://github.com/toto42perso-droid/os
+
+if BR2_PACKAGE_DROID_SHELL
+
+comment "Frontaux d'applis (les binaires restent le metier)"
+
+    # Chaque option ci-dessous n'ajoute que le binaire appele par l'appli :
+    # l'interface, elle, est deja construite.  Sans ces paquets, les applis
+    # affichent « binaire absent de l'image » au lieu de mentir.
+
+config BR2_PACKAGE_DROID_APP_GIT
+    bool "git  (appli Depots)"
+    select BR2_PACKAGE_GIT
+    help      L'appli « Depots » lance `git status|log|diff|commit|push` et
+              affiche leur sortie.  Sans ce paquet, elle reste lisible mais
+              sans depot.
+
+config BR2_PACKAGE_DROID_APP_MPV
+    bool "mpv  (appli Lecteur)"
+    select BR2_PACKAGE_MPV
+    help      Lecture audio/vidéo confiée à mpv (`--no-video` pour le son seul,
+              statut réel récupéré sur son tube de sortie).  Nécessite ffmpeg.
+
+config BR2_PACKAGE_DROID_APP_FFMPEG
+    bool "ffmpeg  (appli Convertisseur)"
+    select BR2_PACKAGE_FFMPEG
+    select BR2_PACKAGE_FFMPEG_FFPROBE
+    help      Le convertisseur construit la ligne de commande, la lance et
+              analyse `-progress -` pour la jauge.
+
+config BR2_PACKAGE_DROID_APP_YTDLP
+    bool "yt-dlp  (appli Telechargements)"
+    select BR2_PACKAGE_PYTHON3
+    select BR2_PACKAGE_PYTHON3_SSL
+    select BR2_PACKAGE_PYTHON3_SQLITE
+    help      Le téléchargeur lit sa file dans $DROID_STATE_DIR/droid-dl.txt et
+              execute yt-dlp dessus.  Paquet Python a typer soi-meme si
+              l'arbre en fournit un.
+
+config BR2_PACKAGE_DROID_APP_ARCHIVE
+    bool "zip/unzip  (appli Archives)"
+    select BR2_PACKAGE_ZIP
+    select BR2_PACKAGE_UNZIP
+    help      Listing et extraction reels (`unzip -l`, `tar -tvf`, `zip -r`).
+
+config BR2_PACKAGE_DROID_APP_TAILSCALE
+    bool "tailscale  (appli Reseau prive)"
+    help      Demon a typer (binaire statique Go) ; l'appli lit son état et
+              lance `tailscale up|down|status`.
+
+config BR2_PACKAGE_DROID_APP_RUSTDESK
+    bool "rustdesk  (appli Bureau distant)"
+    help      Demon a typer ; l'appli presente l'ID et le mot de passe
+              temporaires, et regle « demander une approbation ».
+
+config BR2_PACKAGE_DROID_APP_LOCALSEND
+    bool "localsend  (appli Envoi local)"
+    help      Demon a typer ; l'appli gere la visibilite et la file de
+              transferts sur le port udp 53317.
+
+config BR2_PACKAGE_DROID_APP_HTOP
+    bool "htop (facultatif : le Moniteur lit /proc seul)"
+    select BR2_PACKAGE_HTOP
+    help      L'appli « Moniteur » n'a besoin d'aucun binaire : elle lit
+              /proc/stat, /proc/meminfo, /proc/loadavg et /proc/<pid>/stat.
+              htop n'est la que pour le terminal.
+
+config BR2_PACKAGE_DROID_SHELL_START_AT_BOOT
+    bool "demarrer l'interface au boot (S90droid)"
+    default y
+    help      Script init SysV + unite systemd.  Sans lui, lancer a la main :
+              `droid-shell --fb /dev/fb0`.
+
+endif

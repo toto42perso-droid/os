@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DroidOS — depuis le navigateur</title>
+<style>
+/* Les couleurs/espacements viennent de tokens.json (charge au demarrage) ;
+   les images, elles, viennent du compositeur : cette page est un pilote, pas
+   une maquette.  Deux modes : session (drshot --serve vivant, etat persistant)
+   et capture (un rendu complet par demande, sans etat).  Ce qu'elle ne fait
+   pas : elle ne tape pas de texte — le shell ne consomme pas DR_EV_KEY
+   (docs/07-roadmap.md), donc les saisies passent par les applis qui ont un
+   pavé dessiné. */
+:root{--bg:#14161a;--panel:#1e2228;--line:#2c3138;--fg:#e8eaed;--dim:#9aa0a6;--acc:#8ab4f8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header label.ghost2,header select.ghost2{display:inline-flex;align-items:center;gap:6px;font:500 12px/1.4 var(--font-ui,system-ui);
+  background:#1c2128;border:1px solid #30363d;border-radius:6px;padding:6px 8px;color:#e6edf3;cursor:pointer}
+header label.ghost2 input{margin:0}
+header select.ghost2{padding:6px 6px}
+header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:15px;margin:0;font-weight:600}
+header .sub{color:var(--dim);font-size:12px}
+main{display:flex;gap:16px;padding:16px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:12px;min-width:250px;max-width:340px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{font-size:11px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+button{background:#262b32;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+button.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}
+button.ghost{background:transparent}
+select,input[type=text]{background:#262b32;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px;font:inherit;font-size:12px}
+input[type=text]{flex:1;min-width:180px;font-family:ui-monospace,Menlo,monospace}
+.stage{position:relative;line-height:0;background:#000;border-radius:14px;overflow:hidden;box-shadow:0 18px 50px #0008;
+  touch-action:none;-webkit-user-select:none;user-select:none;cursor:crosshair;min-height:200px;min-width:200px}
+.stage img{max-width:100%;max-height:78vh;height:auto;display:block;user-select:none}
+.stage.busy::after{content:"";position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--acc);animation:pulse .6s infinite alternate}
+@keyframes pulse{to{opacity:.25}}
+.stage .off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px;line-height:1.6;text-align:center;padding:20px}
+.stat{font-variant-numeric:tabular-nums;font-size:12px;color:var(--dim)}
+.stat b{color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td{padding:3px 0;border-bottom:1px solid var(--line);color:var(--dim)}
+td:last-child{text-align:right;color:var(--fg);font-variant-numeric:tabular-nums}
+.log{max-height:160px;overflow:auto;font:11px/1.5 ui-monospace,Menlo,monospace;color:var(--dim);white-space:pre-wrap}
+input[type=range]{width:100%}
+label.sl{display:block;font-size:11px;color:var(--dim);margin:8px 0 2px}
+.hint{font-size:11px;color:var(--dim);margin:6px 0 0}
+a{color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:6px}
+.grid button{display:flex;flex-direction:column;gap:2px;align-items:center;padding:8px 2px;font-size:10px;line-height:1.2}
+.grid .dot{width:10px;height:10px;border-radius:50%}
+.nav button{min-width:44px}
+</style>
+</head>
+<body>
+<header>
+  <h1>DroidOS — depuis le navigateur</h1>
+  <span class="sub" id="modesub">session en cours sur <code>build/drshot --serve</code> : etat persistant, gestes rejoues par le vrai compositeur</span>
+  <span style="flex:1"></span>
+  <select id="profile" title="taille d'ecran simulee"></select>
+  <select id="scale" title="facteur de taille : divisé = moins d'images a transporter"><option value="1">taille reelle</option><option value="0.75">75%</option><option value="0.5" selected>50%</option><option value="0.35">35%</option></select>
+  <button id="start">Demarrer</button>
+  <button id="stop" disabled>Arreter</button>
+  <button id="mode" class="ghost" title="bascule capture (aller-retour sans etat) / session">mode capture</button>
+  <label class="ghost2" title="16 images par geste, cadencees a la vitesse reelle du shell (flux /stream)"
+    ><input type="checkbox" id="anim"> animer les gestes</label>
+  <select id="speed" title="ralenti du flux" class="ghost2">
+    <option value="1" selected>vitesse 1×</option><option value="0.5">ralenti 0,5×</option>
+    <option value="0.25">ralenti 0,25×</option><option value="2">accelere 2×</option></select>
+</header>
+
+<main>
+  <!-- --------------------------------------------------- l'ecran pilote -->
+  <div class="col" style="min-width:300px;flex:1;max-width:none">
+    <div class="stage" id="stage">
+      <img id="screen" alt="ecran" draggable="false">
+      <div class="off" id="off">Aucune session. <b>Demarrer</b> lance <code>drshot --serve</code> :
+        le shell tourne ici, en continu, avec le meme code que sur la cible.
+        <br>Cliquer sur l'ecran = un geste rejoue par le compositeur.</div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <span class="stat">aller-retour <b id="rt">—</b> ms</span>
+        <span class="stat">rendu <b id="rms">—</b> ms</span>
+        <span class="stat">surface <span id="dim">—</span></span>
+        <span class="stat">scene <b id="sc">—</b> <span id="ap"></span></span>
+      </div>
+      <p class="hint" id="note"></p>
+    </div>
+    <div class="card">
+      <h2>Barre de navigation</h2>
+      <div class="row nav">
+        <button data-c="back" title="retour">&#8592;</button>
+        <button data-c="home" title="accueil">&#9679;</button>
+        <button data-c="recents" title="applistes">&#9635;</button>
+        <button data-c="power" title="alimentation (verrouille)">alim.</button>
+        <button data-c="lock" title="ecran verrouille">cadenas</button>
+        <span style="width:8px"></span>
+        <button id="scenehome">accueil</button><button id="scenedrawer">tiroir</button>
+        <button id="sceneshade">notifications</button><button id="sceneqs">reglages rapides</button>
+        <button id="scenerecents">applistes</button><button id="scenelock">verrouille</button>
+      </div>
+      <label class="sl">glisser depuis le bord (ouvrir) :
+        <button data-g="up">haut</button><button data-g="down">bas</button>
+        <button data-g="left">gauche</button><button data-g="right">droite</button>
+        <select id="gd"><option value="160">court</option><option value="300" selected>moyen</option><option value="600">long</option></select>
+      </label>
+    </div>
+    <div class="card">
+      <h2>Console du shell (protocole drshot --serve)</h2>
+      <div class="row">
+        <input type="text" id="line" placeholder="tap 400 300   |   app com.droid.files   |   tile wifi   |   scene qs   |   bat 14">
+        <button id="send">envoyer</button>
+        <button id="frame" title="demander une image">image</button>
+        <button id="live" title="envoyer une image toutes les 120 ms (animations, horloge)">continu</button>
+      </div>
+      <div class="row"><button id="help" class="ghost">help</button><button id="reset" class="ghost">scene home + settle</button>
+        <span class="hint">le clavier de l'onglet n'est pas injecte au shell : <code>docs/07-roadmap.md</code></span></div>
+      <p class="hint">Chaque commande renvoie l'image qui resulte du changement d'etat (13-30 ms mesure en 640x400) ;
+        le processus, lui, ne se relance pas. <code>animate 1</code> fait suivre toute l'animation du geste.</p>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------- pilotage / etat -->
+  <div class="col">
+    <div class="card">
+      <h2>Applis</h2>
+      <div class="grid" id="apps"></div>
+      <p class="hint">Un clic ouvre l'appli pour de vrai (processus + surface composee par le shell).</p>
+    </div>
+    <div class="card">
+      <h2>Reglages rapides</h2>
+      <div class="row" id="tiles"></div>
+      <label class="sl">luminosite <span id="bl"></span></label>
+      <input type="range" id="bright" min="1" max="100" value="70">
+      <label class="sl">batterie <span id="bal"></span></label>
+      <input type="range" id="bat" min="0" max="100" value="87">
+      <div class="row" style="margin-top:8px">
+        <label class="stat"><input type="checkbox" id="chg"> en charge</label>
+        <button id="dark">sombre</button><button id="light">clair</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Etat</h2>
+      <table id="state"></table>
+      <div class="row" style="margin-top:8px">
+        <button id="refresh" class="ghost">relire l'etat</button>
+        <label class="stat">frames d'anim. <input type="range" id="settle" min="0" max="20" value="8" style="width:90px"></label>
+      </div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h2>Journal</h2>
+      <div class="log" id="log"></div>
+    </div>
+    <div class="card" id="capcard" hidden>
+      <h2>Capture (sans etat)</h2>
+      <p class="hint">Un rendu complet a chaque demande, comme sur la cible, mais a partir de zero :
+      scene, appli, theme et gestes empiles sont passes en arguments a <code>drshot</code>.</p>
+      <div class="row"><select id="cscene"></select><button id="cshot">rendre</button></div>
+      <label class="sl">micro-banc d'essai</label>
+      <div class="row"><button id="brun">90 frames</button><span class="stat" id="bres"></span></div>
+      <div class="log" id="blog"></div>
+    </div>
+    <div class="card">
+      <h2>Sources</h2>
+      <p class="hint"><a href="/apps">registre des applis</a> · <a href="/tokens">design/tokens.json</a> ·
+        <a href="/bench?frames=90">/bench?frames=90</a> · protocole : <code>ui-android10/native/tools/drshot.c</code></p>
+    </div>
+  </div>
+</main>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const S={prof:'tablet',profile:{},apps:[],tilekeys:[],on:false,live:false,stream:false,seq:0,w:0,h:0,busy:false,pend:null,anim:false,queue:0};
+function log(t){$('#log').textContent=(t+'\n'+$('#log').textContent).slice(0,4000)}
+async function j(url,opt){
+  const r=await fetch(url,opt);
+  const isJson=(r.headers.get('Content-Type')||'').includes('json');
+  const d=isJson?await r.json().catch(()=>({})):await r.text();
+  if(!r.ok) throw new Error((d&&d.err)||('HTTP '+r.status));
+  return d;
+}
+/* ---------------------------------------------------------------- session --- */
+async function start(){
+  $('#start').disabled=true; $('#note').textContent='demarrage…';
+  try{
+    const st=await j('/session',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'start',profile:S.prof,scale:+$('#scale').value})});
+    S.on=true; S.w=st.w; S.h=st.h; $('#dim').textContent=st.w+'×'+st.h+' @'+st.density+'x';
+    $('#off').style.display='none'; $('#start').disabled=true; $('#stop').disabled=false;
+    $('#note').textContent='session ' + st.profile + ' · ' + st.w + '×' + st.h;
+    log('session '+st.profile+' '+st.w+'x'+st.h+' d'+st.density);
+    paint(); refresh();
+  }catch(e){ log('ERREUR '+e); $('#note').textContent='demarrage impossible : '+e; $('#start').disabled=false; }
+}
+function stop(){
+  S.live=false; $('#live').classList.remove('on');
+  j('/session',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"action":"stop"}'})
+    .catch(e=>log('stop: '+e));
+  S.on=false; $('#start').disabled=false; $('#stop').disabled=true;
+  $('#off').style.display=''; $('#screen').src=''; $('#sc').textContent=$('#ap').textContent='—';
+}
+/* une image : on remplace la src par une URL unique (pas de cache) */
+function paint(){ if(!S.on||S.stream) return; $('#screen').src='/frame?n='+(++S.seq); }
+/* En mode « animer », un geste produit ~16 images (settle) que le shell a
+ * deja rendues, empilees dans la file du serveur.  Les tirer une a une a la
+ * cadence du shell (16,7 ms de temps virtuel par frame) rend le deploiement
+ * du volet tel qu'il est sur la cible ; sinon on ne voit que l'image finale,
+ * et le geste a l'air de sauter.  /stream fait mieux (une seule connexion,
+ * cadence cote serveur) et c'est ce que la case coche installe. */
+let draining=false;
+async function drain(){
+  if(draining||S.stream) return; draining=true;
+  try{
+    for(let i=0;i<24;i++){
+      if(!S.on||S.stream) break;
+      await new Promise(r=>setTimeout(r,Math.max(8,16.7/(+$('#speed').value||1))));
+      if(!S.on) break;
+      $('#screen').src='/frame?d='+(++S.seq);
+      const q=await j('/queue'); S.queue=q.queued;
+      if(!q.queued) break;
+    }
+  }catch(e){}
+  draining=false;
+}
+/* un geste : POST /cmd, puis l'image qui a ete rendue.
+ * quiet : commande sans effet visible (etat, reglages) -> pas de /frame relance. */
+const INVISIBLE=/^(state|help|apps|settle|animate)\b/;
+async function cmd(line, quiet){
+  if(quiet===undefined) quiet=INVISIBLE.test(line.trim());
+  if(!S.on){ log('demarrer la session d\'abord'); return null; }
+  if(S.busy){ S.pend=line; return null; }
+  S.busy=true; if(!quiet) $('#stage').classList.add('busy');
+  const t0=performance.now();
+  let out=null;
+  try{
+    out=await j('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line})});
+    $('#rt').textContent=(performance.now()-t0).toFixed(0);
+    const r=(out.reponses&&out.reponses[0])||{};
+    if(String(r.answer||'').startsWith('ERR')) log('! '+line+' -> '+r.answer);
+    const st=Object.assign({}, out.state||{}, {rtt:r.ms});
+    state(st);
+    if(!S.stream && !quiet){ if(out.queued>1) paint(), drain(); else paint(); }
+  }catch(e){ log('ERREUR '+line+' : '+e); }
+  S.busy=false; $('#stage').classList.remove('busy');
+  if(S.pend){ const p=S.pend; S.pend=null; cmd(p); }
+  return out;
+}
+function state(m){
+  if(!m) return;
+  $('#sc').textContent=(m.scene||'—')+(m.open&&m.open!=='-'?(' + '+m.open):'');
+  $('#ap').textContent=m.app?('· '+m.app):'';
+  if(m.render_ms!=null) $('#rms').textContent=(+m.render_ms).toFixed(1);
+  const rows=[['scene',(m.scene||'—')+(m.open&&m.open!=='-'?(' (volet '+m.open+')'):'')],
+    ['appli',m.app||'—'],['tuiles',m.tiles||'—'],
+    ['surface',$('#dim').textContent],['aller-retour',$('#rt').textContent+' ms'],
+    ['rendu',(m.render_ms!=null?(+m.render_ms).toFixed(1)+' ms':'—')],
+    ['png',(m.png_ms!=null?(+m.png_ms).toFixed(1)+' ms':'—')],
+    ['file',(m.queued!=null?m.queued+' image(s)':'—')]];
+  $('#state').innerHTML=rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+  if(m.tiles) paintTiles(m.tiles);
+}
+async function refresh(){ try{ await cmd('state', true); }catch(e){} }
+async function pump(){                      /* le temps fait un pas, l'image suit */
+  if(!S.live||!S.on) return;
+  await cmd('frame');
+  setTimeout(pump,120);
+}
+/* ------------------------------------------------------------- les gestes -- */
+const st=()=>$('#stage');
+function px(e){
+  const im=$('#screen'), r=(im.width?im:st()).getBoundingClientRect();
+  return {x:Math.round((e.clientX-r.left)/r.width*S.w), y:Math.round((e.clientY-r.top)/r.height*S.h)};
+}
+let g=null, gt=null;
+/* Le geste est synthetise par le shell (tap, longpress, drag) plutot que rejoue
+ * evenement par evenement : un navigateur emet un pointermove par image, ce qui
+ * ferait deux evenements la ou la cible en emet un seul.  On n'envoie "down"
+ * qu'au premier deplacement reel : c'est la que le glisser devient un glisser. */
+st().addEventListener('pointerdown',e=>{
+  if(!S.on) return; e.preventDefault();
+  st().setPointerCapture(e.pointerId);
+  const p=px(e); g={...p,moved:false,down:false,done:false};
+  gt=setTimeout(()=>{ if(g&&!g.moved){ g.done=true; cmd('longpress '+g.x+' '+g.y); } },520);
+});
+st().addEventListener('pointermove',e=>{
+  if(!g||g.done) return;
+  const p=px(e);
+  if(!g.moved&&(Math.abs(p.x-g.x)>4||Math.abs(p.y-g.y)>4)){ g.moved=true; clearTimeout(gt); cmd('down '+g.x+' '+g.y); }
+  if(g.moved){ g.x=p.x; g.y=p.y; cmd('dragto '+p.x+' '+p.y); }
+});
+addEventListener('pointerup',()=>{
+  if(!g) return; clearTimeout(gt);
+  if(g.moved) cmd('up '+g.x+' '+g.y);
+  else if(!g.done) cmd('tap '+g.x+' '+g.y);
+  g=null;
+});
+addEventListener('pointercancel',()=>{ if(g){ if(g.moved) cmd('cancel '+g.x+' '+g.y); g=null; } });
+st().addEventListener('contextmenu',e=>e.preventDefault());
+/*                                                              --- fin geste - */
+function edge(o){
+  const p={up:[S.w/2,S.h*0.82,S.w/2,S.h*0.82-o],down:[S.w/2,S.h*0.2,S.w/2,S.h*0.2+o],
+           left:[S.w*0.86,S.h*0.55,S.w*0.86-o,S.h*0.55],right:[S.w*0.14,S.h*0.55,S.w*0.14+o,S.h*0.55]}[o];
+  return `drag ${p.map(v=>Math.round(v)).join(' ')} 10`;
+}
+/* ------------------------------------------------------------------- boot --- */
+function paintTiles(bits){
+  $$('#tiles button').forEach((b,i)=>{ const on=bits&&bits[i]==='1'; b.classList.toggle('on',!!on); b.dataset.on=on?'1':'0'; });
+}
+function tileList(){
+  $('#tiles').innerHTML=S.tilekeys.map((k,i)=>`<button data-t="${k}" title="tile ${k}">${k}</button>`).join('');
+  $$('#tiles button').forEach(b=>b.onclick=()=>cmd('tile '+b.dataset.t));
+}
+async function boot(){
+  const a=await (await fetch('/apps')).json();
+  S.profile=a.profiles; S.apps=a.apps; S.tilekeys=a.tiles;
+  $('#profile').innerHTML=Object.keys(a.profiles).map(k=>`<option value="${k}">${k} ${a.profiles[k].w}×${a.profiles[k].h}</option>`).join('');
+  $('#profile').value=S.prof='tablet';
+  $('#cscene').innerHTML=a.scenes.map(k=>`<option ${k==='home'?'selected':''}>${k}</option>`).join('');
+  $('#apps').innerHTML=a.apps.map(x=>`<button data-app="${x.i}" title="${x.i} · ${x.cat||''}">${x.label}</button>`).join('');
+  $$('#apps button').forEach(b=>b.onclick=()=>cmd('app '+b.dataset.app));
+  tileList();
+  $$('[data-c]').forEach(b=>b.onclick=()=>cmd(b.dataset.c));
+  $$('[data-g]').forEach(b=>b.onclick=()=>cmd(edge(b.dataset.g)));
+  ['home','drawer','shade','qs','recents','lock'].forEach(k=>{ const el=$('#scene'+k); if(el) el.onclick=()=>cmd('scene '+k); });
+  $('#dark').onclick=()=>cmd('theme dark'); $('#light').onclick=()=>cmd('theme light');
+  $('#start').onclick=start; $('#stop').onclick=stop; $('#refresh').onclick=refresh;
+  $('#settle').oninput=e=>{ clearTimeout(settle_t); settle_t=setTimeout(()=>cmd('settle '+e.target.value),350); };
+  $('#scale').onchange=()=>{ if(S.on) start(); };
+  $('#profile').onchange=()=>{ S.prof=$('#profile').value; if(S.on) start(); };
+  let bt=null;
+  $('#bright').oninput=e=>{ $('#bl').textContent=e.target.value+'%'; clearTimeout(bt); bt=setTimeout(()=>cmd('bright '+e.target.value),300); };
+  let ba=null;
+  $('#bat').oninput=e=>{ $('#bal').textContent=e.target.value+'%'; clearTimeout(ba); ba=setTimeout(()=>cmd('bat '+e.target.value+' '+($('#chg').checked?1:0)),300); };
+  $('#chg').onchange=()=>cmd('bat '+$('#bat').value+' '+($('#chg').checked?1:0));
+  $('#send').onclick=()=>{ const v=$('#line').value.trim(); if(v){ cmd(v); $('#line').value=''; } };
+  $('#line').onkeydown=e=>{ if(e.key==='Enter') $('#send').click(); };
+  $('#frame').onclick=()=>cmd('frame');
+  $('#help').onclick=()=>cmd('help', true);
+  $('#reset').onclick=()=>cmd('scene home');
+  $('#live').onclick=()=>{                    /* le temps defile : une image par 120 ms */
+    S.live=!S.live; $('#live').classList.toggle('on',S.live);
+    if(S.live) pump();
+  };
+  /* case « animer les gestes » : le flux remplace les aller-retour /frame.
+   * Cote shell on bascule `animate 1` (une image par frame de reglages), le
+   * serveur cadence, le navigateur enchaine : aucun des trois ne saute. */
+  async function anim(on){
+    S.anim=on;
+    if(!S.on){ log('demarrer la session d\'abord'); $('#anim').checked=false; return; }
+    try{
+      if(on){
+        await cmd('animate 1', true); await cmd('settle 16', true);
+        S.stream=true; S.live=false; $('#live').classList.remove('on');
+        const sp=$('#speed').value||'1';
+        $('#screen').src='/stream?speed='+sp+'&n='+(++S.seq);
+        $('#note').textContent='flux continu — '+S.w+'×'+S.h+' a la vitesse du shell, ralenti '+(sp+'×');
+      }else{
+        S.stream=false; $('#screen').src=''; await cmd('animate 0', true);
+        $('#note').textContent='une image par commande (le plus rapide)'; paint();
+      }
+    }catch(e){ log('animer: '+e); }
+  }
+  $('#anim').onchange=e=>anim(e.target.checked);
+  $('#speed').onchange=()=>{ if(S.stream){ const sp=$('#speed').value||'1';
+    $('#screen').src='/stream?speed='+sp+'&n='+(++S.seq); } };
+  $('#mode').onclick=()=>{
+    const cap=$('#capcard'); cap.hidden=!cap.hidden;
+    $('#mode').textContent=cap.hidden?'mode capture':'mode session';
+    $('#modesub').textContent=cap.hidden?"session en cours sur <code>drshot --serve</code> : l'etat persiste entre les gestes"
+      :"capture aller-retour : un rendu complet par demande, sans etat";
+  };
+  $('#cshot').onclick=async()=>{
+    const q=new URLSearchParams({profile:S.prof,scene:$('#cscene').value,settle:'16'});
+    $('#note').textContent='capture '+q;
+    $('#screen').src='/shot?'+q; paint();
+  };
+  $('#brun').onclick=async()=>{
+    $('#blog').textContent='calcul…';
+    const d=await j('/bench?frames=90&profile='+S.prof+'&scene=home');
+    $('#blog').textContent=(d.sortie||d.err||'').slice(0,1500);
+    if(d.complet) $('#bres').textContent=d.complet.fps+' FPS ('+d.complet.ms+' ms/frame)';
+  };
+  /* une session vit deja ? on s'y rattache : ouvrir l'URL suffit */
+  try{
+    const st=await j('/session');
+    if(st.alive){
+      S.on=true; S.w=st.w; S.h=st.h; S.prof=st.profile||S.prof; $('#profile').value=S.prof;
+      $('#dim').textContent=st.w+'×'+st.h+' @'+st.density+'x';
+      $('#off').style.display='none'; $('#start').disabled=true; $('#stop').disabled=false;
+      $('#note').textContent='session '+st.profile+' reprise';
+      log('session deja ouverte : '+st.profile+' '+st.w+'x'+st.h+' — les gestes la pilotent.');
+      paint(); refresh(); return;
+    }
+  }catch(e){}
+  log('pret. profil '+S.prof+' — « Demarrer » pour lancer la session.');
+}
+let settle_t=null;
+boot().catch(e=>log('ERR boot '+e));
+</script>
+</body>
+</html>

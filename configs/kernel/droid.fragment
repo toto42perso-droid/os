@@ -1,0 +1,75 @@
+# fragment de noyau DroidOS -- seulement ce que l'interface exige.
+# Appliquer avec :  scripts/config --enable FRAMEBUFFER ... a la main,
+# ou, dans Buildroot (le defconfig du paquet le fait deja) :
+#   BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_DROID_PATH)/board/linux.fragment"
+
+# --- framebuffer : le composeur ecrit en RGBA8888 sur /dev/fb0 -------------
+CONFIG_FB=y
+CONFIG_FB_CORE=y
+CONFIG_FB_NOTIFY=y
+CONFIG_FB_SIMPLE=y              # simplefb : le noyau garde le fb mis en place
+CONFIG_FB_UDL=n                 # pas de "usb display", ca vole des cycles
+CONFIG_FB_DEVICE=y
+CONFIG_FRAMEBUFFER_CONSOLE=n    # la console ne doit pas ecrire dans le fb
+CONFIG_FRAMEBUFFER_CONSOLE_ROTATION=y
+CONFIG_LOGO=n
+CONFIG_FB_BCH=n
+
+# pilotes reels selon la carte (n'en garder qu'un ou deux) :
+CONFIG_FB_MXS=y                 # i.MX23/28 : framebuffer maison
+CONFIG_FB_TFT=n
+CONFIG_DRM=y                    # si la carte n'expose que KMS :
+CONFIG_DRM_FBDEV_EMULATION=y    #   /dev/fb0 vient de drm_fbdev
+CONFIG_DRM_MSM=n
+CONFIG_DRM_V3D=n
+CONFIG_DRM_VC4=n
+
+# --- entree : evdev + multi-touch + un clavier/usbcoll --------------------
+CONFIG_INPUT=y
+CONFIG_INPUT_EVDEV=y
+CONFIG_INPUT_MOUSEDEV=n
+CONFIG_INPUT_TOUCHSCREEN=y
+CONFIG_TOUCHSCREEN_EDT_FT5X06=y  # capacitif tres courant (remplacer au besoin)
+CONFIG_INPUT_KEYPAD=y
+CONFIG_INPUT_KEYBOARD=y
+CONFIG_KEYBOARD_GPIO=y
+CONFIG_HID=y
+CONFIG_USB_HID=y
+CONFIG_INPUT_UINPUT=y           # injecter des gestes depuis un script de test
+CONFIG_SERIO_LIBPS2=n
+
+# --- console / alimentation ------------------------------------------------
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y             # fb-reset.sh detache vtcon1 lui-meme
+CONFIG_UNIX=y
+CONFIG_INET=y                   # reseau prive, telechargements
+CONFIG_WIRELESS=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
+CONFIG_CRC32=y                  # le PNG de verification (crc32) est deja en C,
+                                # mais network/udp en ont besoin
+
+# --- tailles qui comptent sur 512 Mo ---------------------------------------
+CONFIG_ZRAM=y
+CONFIG_PANIC_TIMEOUT=5
+CONFIG_PRINTK_TIME=y
+CONFIG_SLUB_DEBUG=n
+
+# --- QEMU virt (essai en machine virtuelle) ---------------------------------
+# ramfb est presente par QEMU comme un "bochs dispi" : sans DRM_BOCHS, aucun
+# /dev/fb0 n'apparait dans le guest et le shell refuse de demarrer (c'est son
+# droit).  Ces lignes sont inoffensives sur une carte reelle (le pilote ne
+# trouve pas le peripherite) mais inutiles hors VM : a retirer d'un fragment de
+# production pour economiser 300 Ko de noyau.
+CONFIG_DRM_BOCHS=y
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_EXT4_FS=y
+CONFIG_TMPFS=y
+CONFIG_FHANDLE=y                # systemd le exige
+# partage de dossier pour recuperer les captures sans reseau :
+#   -fsdev local,id=fs,path=$PWD/shares,security_model=none -device virtio-9p-device,fsdev=fs,mnt_tag=share
+#   dans le guest : mount -t 9p -o trans=virtio share /mnt
+CONFIG_NET_9P=y
+CONFIG_NET_9P_VIRTIO=y

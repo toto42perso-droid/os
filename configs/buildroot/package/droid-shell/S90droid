@@ -1,0 +1,45 @@
+#!/bin/sh
+# S90droid -- demarre (ou arrete) le composeur DroidOS.
+#
+# Le shell est le seul proprietaire de /dev/fb0 et des peripheriques
+# d'entree : on ne peut pas en lancer deux.  Le script le relance en boucle
+# (il sort sur KEY_POWER / `droidctl quit`) et journalise sur la console 3.
+DAEMON=/usr/bin/droid-shell
+LOG=/tmp/droid-shell.log
+FB=${DROID_FB:-/dev/fb0}
+
+[ -x "$DAEMON" ] || exit 0
+[ -e "$FB" ] || { echo "droid: $FB absent, le noyau n'expose pas de framebuffer" >&2; exit 1; }
+
+case "$1" in
+  start)
+    export DROID_POWER_OK=1      # le shell a droit d'eteindre la carte
+    /usr/bin/fb-reset.sh "${DROID_ROTATE:-0}" "$FB" 2>>"$LOG" || true
+    # le getty occupe tty1 : on le deplace sur tty2 avant de prendre l'ecran
+    [ -x /etc/init.d/S01getty ] && /etc/init.d/S01getty stop >>"$LOG" 2>&1 || true
+    ( while : ; do
+        "$DAEMON" --fb "$FB" >>"$LOG" 2>&1
+        rc=$?
+        # 0 = sortie demandee (bouton d'alimentation) : on ne relance pas
+        [ "$rc" -eq 0 ] && break
+        sleep 1
+      done ) &
+    echo $! > /run/droid-shell.pid
+    ;;
+  stop)
+    [ -f /run/droid-shell.pid ] && kill "$(cat /run/droid-shell.pid)" 2>/dev/null
+    pkill -f "$DAEMON" 2>/dev/null || true
+    rm -f /run/droid-shell.pid
+    ;;
+  restart)
+    "$0" stop; sleep 1; "$0" start
+    ;;
+  status)
+    if [ -f /run/droid-shell.pid ] && kill -0 "$(cat /run/droid-shell.pid)" 2>/dev/null; then
+      echo "droid-shell: actif (pid $(cat /run/droid-shell.pid))"
+    else
+      echo "droid-shell: arrete"
+    fi
+    ;;
+  *) echo "usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
+esac

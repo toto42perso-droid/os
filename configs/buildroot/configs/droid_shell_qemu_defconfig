@@ -1,0 +1,30 @@
+# Image de test : QEMU aarch64 + simpleframebuffer (ramfb).
+# Pas de GPU, pas de X : c'est exactement le chemin que suit l'interface.
+BR2_aarch64=y
+BR2_cortex_a53=y
+BR2_TOOLCHAIN_BUILDROOT_WCHAR=y
+BR2_PTHREADS=y
+
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_DEFCONFIG="defconfig"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_DROID_PATH)/board/linux.fragment"
+
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_EXT4=y
+# 96 Mo ne suffisent des qu'on active mpv+ffmpeg+python3 (yt-dlp) :
+# l'image de refait 256, tailles en Ko sur la carte, c'est le noyau qui decide.
+BR2_TARGET_ROOTFS_EXT4_SIZE_MB=256
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_DROID_PATH)/board/overlay"
+
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyAMA0"
+BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
+# le composeur prend le VT : pas de shell qui ecrit par-dessus
+BR2_TARGET_GENERIC_ISSUE=""
+
+BR2_PACKAGE_DROID_SHELL=y
+BR2_PACKAGE_DROID_APP_GIT=y
+BR2_PACKAGE_DROID_APP_FFMPEG=y
+BR2_PACKAGE_DROID_APP_ARCHIVE=y
+BR2_PACKAGE_DROID_APP_HTOP=y
