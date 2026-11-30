@@ -67,7 +67,7 @@ Les applis qui **lancent un processus** ne paient pas ce processus dans l'image 
 `git` à 7,3 ms, `top` à 4 ms, `conv` à 5,9 ms.  La plus chère (`video`) est
 dominée par la mise à l'échelle bilinéaire d'une image vers le plein écran.
 
-## Les trois optimisations qui ont compté
+## Les quatre optimisations qui ont compté
 
 Mesures brutes avant/après, même harnais (`/tmp` d'un côté, le même `blit` de
 l'autre) :
@@ -77,6 +77,7 @@ l'autre) :
 | `dr_elevation_shadow` : neuf rectangles arrondis concentriques -> deux couches arrondies (la seconde portée vers le bas) | 4,44 ms la tuile · 39,0 ms pour douze | **1,56 ms** · **13,6 ms** | `qs` 64,0 -> 53,4 ms ; `drawer` 71,3 -> 39,7 |
 | `dr_surface_blit_scaled` (filtre bilinéaire) : tables de colonnes pré-calculées + interpolation 8 bits par canal au lieu de quatre flottants par pixel | 57,6 ms le plein écran | **26,0 ms** | `recents` 106,9 -> 49,2 ; `video` 44,7 -> 20,3 |
 | filtre d'inactivité dans `dshell_render` | toute image recomposée | 0,03 à 1,8 ms | écran figé ≈ 0 % d'un cœur |
+| serveur d'aperçu : `disable_nagle_algorithm` + en-tête et corps écrits d'un seul `write` (`scripts/preview-server.py`) | 44,00 ms par requête, quel que soit le travail | **0,15 ms** | aller-retour d'un geste 51,6 -> 6,0 ms ; un geste animé (32 images) 100 -> 74 ms |
 
 Deux règles en sont sorties, écrites dans le code :
 

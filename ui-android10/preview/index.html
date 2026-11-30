@@ -15,6 +15,10 @@
 :root{--bg:#14161a;--panel:#1e2228;--line:#2c3138;--fg:#e8eaed;--dim:#9aa0a6;--acc:#8ab4f8}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header label.ghost2,header select.ghost2{display:inline-flex;align-items:center;gap:6px;font:500 12px/1.4 var(--font-ui,system-ui);
+  background:#1c2128;border:1px solid #30363d;border-radius:6px;padding:6px 8px;color:#e6edf3;cursor:pointer}
+header label.ghost2 input{margin:0}
+header select.ghost2{padding:6px 6px}
 header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 h1{font-size:15px;margin:0;font-weight:600}
 header .sub{color:var(--dim);font-size:12px}
@@ -62,6 +66,11 @@ a{color:var(--acc)}
   <button id="start">Demarrer</button>
   <button id="stop" disabled>Arreter</button>
   <button id="mode" class="ghost" title="bascule capture (aller-retour sans etat) / session">mode capture</button>
+  <label class="ghost2" title="16 images par geste, cadencees a la vitesse reelle du shell (flux /stream)"
+    ><input type="checkbox" id="anim"> animer les gestes</label>
+  <select id="speed" title="ralenti du flux" class="ghost2">
+    <option value="1" selected>vitesse 1×</option><option value="0.5">ralenti 0,5×</option>
+    <option value="0.25">ralenti 0,25×</option><option value="2">accelere 2×</option></select>
 </header>
 
 <main>
@@ -169,7 +178,7 @@ a{color:var(--acc)}
 
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const S={prof:'tablet',profile:{},apps:[],tilekeys:[],on:false,live:false,stream:false,seq:0,w:0,h:0,busy:false,pend:null};
+const S={prof:'tablet',profile:{},apps:[],tilekeys:[],on:false,live:false,stream:false,seq:0,w:0,h:0,busy:false,pend:null,anim:false,queue:0};
 function log(t){$('#log').textContent=(t+'\n'+$('#log').textContent).slice(0,4000)}
 async function j(url,opt){
   const r=await fetch(url,opt);
@@ -200,6 +209,27 @@ function stop(){
 }
 /* une image : on remplace la src par une URL unique (pas de cache) */
 function paint(){ if(!S.on||S.stream) return; $('#screen').src='/frame?n='+(++S.seq); }
+/* En mode « animer », un geste produit ~16 images (settle) que le shell a
+ * deja rendues, empilees dans la file du serveur.  Les tirer une a une a la
+ * cadence du shell (16,7 ms de temps virtuel par frame) rend le deploiement
+ * du volet tel qu'il est sur la cible ; sinon on ne voit que l'image finale,
+ * et le geste a l'air de sauter.  /stream fait mieux (une seule connexion,
+ * cadence cote serveur) et c'est ce que la case coche installe. */
+let draining=false;
+async function drain(){
+  if(draining||S.stream) return; draining=true;
+  try{
+    for(let i=0;i<24;i++){
+      if(!S.on||S.stream) break;
+      await new Promise(r=>setTimeout(r,Math.max(8,16.7/(+$('#speed').value||1))));
+      if(!S.on) break;
+      $('#screen').src='/frame?d='+(++S.seq);
+      const q=await j('/queue'); S.queue=q.queued;
+      if(!q.queued) break;
+    }
+  }catch(e){}
+  draining=false;
+}
 /* un geste : POST /cmd, puis l'image qui a ete rendue.
  * quiet : commande sans effet visible (etat, reglages) -> pas de /frame relance. */
 const INVISIBLE=/^(state|help|apps|settle|animate)\b/;
@@ -215,8 +245,9 @@ async function cmd(line, quiet){
     $('#rt').textContent=(performance.now()-t0).toFixed(0);
     const r=(out.reponses&&out.reponses[0])||{};
     if(String(r.answer||'').startsWith('ERR')) log('! '+line+' -> '+r.answer);
-    state(Object.assign({ms:r.ms}, out.state||{}));
-    if(!S.stream && !quiet) paint();
+    const st=Object.assign({}, out.state||{}, {rtt:r.ms});
+    state(st);
+    if(!S.stream && !quiet){ if(out.queued>1) paint(), drain(); else paint(); }
   }catch(e){ log('ERREUR '+line+' : '+e); }
   S.busy=false; $('#stage').classList.remove('busy');
   if(S.pend){ const p=S.pend; S.pend=null; cmd(p); }
@@ -224,10 +255,15 @@ async function cmd(line, quiet){
 }
 function state(m){
   if(!m) return;
-  $('#sc').textContent=m.scene||'—';
+  $('#sc').textContent=(m.scene||'—')+(m.open&&m.open!=='-'?(' + '+m.open):'');
   $('#ap').textContent=m.app?('· '+m.app):'';
-  const rows=[['scene',m.scene||'—'],['appli',m.app||'—'],['tuiles',m.tiles||'—'],
-    ['surface',$('#dim').textContent],['aller-retour',$('#rt').textContent+' ms'],['rendu',(m.ms||'—')+' ms']];
+  if(m.render_ms!=null) $('#rms').textContent=(+m.render_ms).toFixed(1);
+  const rows=[['scene',(m.scene||'—')+(m.open&&m.open!=='-'?(' (volet '+m.open+')'):'')],
+    ['appli',m.app||'—'],['tuiles',m.tiles||'—'],
+    ['surface',$('#dim').textContent],['aller-retour',$('#rt').textContent+' ms'],
+    ['rendu',(m.render_ms!=null?(+m.render_ms).toFixed(1)+' ms':'—')],
+    ['png',(m.png_ms!=null?(+m.png_ms).toFixed(1)+' ms':'—')],
+    ['file',(m.queued!=null?m.queued+' image(s)':'—')]];
   $('#state').innerHTML=rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
   if(m.tiles) paintTiles(m.tiles);
 }
@@ -313,6 +349,28 @@ async function boot(){
     S.live=!S.live; $('#live').classList.toggle('on',S.live);
     if(S.live) pump();
   };
+  /* case « animer les gestes » : le flux remplace les aller-retour /frame.
+   * Cote shell on bascule `animate 1` (une image par frame de reglages), le
+   * serveur cadence, le navigateur enchaine : aucun des trois ne saute. */
+  async function anim(on){
+    S.anim=on;
+    if(!S.on){ log('demarrer la session d\'abord'); $('#anim').checked=false; return; }
+    try{
+      if(on){
+        await cmd('animate 1', true); await cmd('settle 16', true);
+        S.stream=true; S.live=false; $('#live').classList.remove('on');
+        const sp=$('#speed').value||'1';
+        $('#screen').src='/stream?speed='+sp+'&n='+(++S.seq);
+        $('#note').textContent='flux continu — '+S.w+'×'+S.h+' a la vitesse du shell, ralenti '+(sp+'×');
+      }else{
+        S.stream=false; $('#screen').src=''; await cmd('animate 0', true);
+        $('#note').textContent='une image par commande (le plus rapide)'; paint();
+      }
+    }catch(e){ log('animer: '+e); }
+  }
+  $('#anim').onchange=e=>anim(e.target.checked);
+  $('#speed').onchange=()=>{ if(S.stream){ const sp=$('#speed').value||'1';
+    $('#screen').src='/stream?speed='+sp+'&n='+(++S.seq); } };
   $('#mode').onclick=()=>{
     const cap=$('#capcard'); cap.hidden=!cap.hidden;
     $('#mode').textContent=cap.hidden?'mode capture':'mode session';

@@ -34,12 +34,33 @@ static int qs_tile_h(DrShell *s) {
     return h;
 }
 
+/* La grille tient rarement entre l'en-tete et le pied sur un cadre court : le
+ * plancher a 44dp de qs_tile_h() la faisait deborder par-dessus le pied de
+ * panneau et la barre de navigation (constate sur les captures du volet : la
+ * 5e rangee etait a moitie recouverte).  Le pied garde donc sa bande, la grille
+ * est bornee a ce qui reste et deroule ce qui ne rentre pas. */
+static int qs_band_bottom(DrShell *s) { return s->h - dshell_nav_rect(s).h - dr_dpi(56); }
+static int qs_grid_h(DrShell *s) {
+    int rows = (s->ntiles + 1) / 2;
+    if (rows <= 0) return 0;
+    return rows * qs_tile_h(s) + (rows - 1) * dr_dpi(DR_SYSTEM_UI_QS_TILE_GAP);
+}
+static void qs_sync_scroll(DrShell *s) {
+    int avail = qs_band_bottom(s) - qs_tiles_top(s);
+    if (avail < dr_dpi(48)) avail = dr_dpi(48);
+    float mn = qs_grid_h(s) > avail ? -(float)(qs_grid_h(s) - avail) : 0.f;
+    dr_scroller_set_bounds(&s->qsc, mn, 0);
+    if (s->qsc.offset > 0.f) s->qsc.offset = 0.f;
+    if (s->qsc.offset < mn)  s->qsc.offset = mn;
+}
+
 DrRect shell_tile_rect(DrShell *s, int i) {
     int pad = dr_dpi(12), gap = dr_dpi(DR_SYSTEM_UI_QS_TILE_GAP);
     int w = (s->w - 2 * pad - gap) / 2;
     int h = qs_tile_h(s);
     int col = i & 1, row = i >> 1;
-    return dr_rect(pad + col * (w + gap), qs_tiles_top(s) + row * (h + gap), w, h);
+    int y = qs_tiles_top(s) + row * (h + gap) + (int)lroundf(s->qsc.offset);
+    return dr_rect(pad + col * (w + gap), y, w, h);
 }
 static DrRect qs_footer_rect(DrShell *s) {
     return dr_rect(0, s->h - dshell_nav_rect(s).h - dr_dpi(56), s->w, dr_dpi(56));
@@ -114,15 +135,26 @@ void shell_draw_qs(DrShell *s, DrSurface *d, float now) {
     /* slider de luminosité */
     s->bright.r = dr_rect(dr_dpi(12), qs_top(s) + dr_dpi(44), s->w - dr_dpi(24), dr_dpi(40));
     dr_slider(d, &s->bright, "brightness_low", &s->th);
-    /* tuiles */
+    /* tuiles : bornees a leur bande, deroulables */
+    qs_sync_scroll(s);
     int n = s->ntiles;
+    int band_y = qs_tiles_top(s), band_h = qs_band_bottom(s) - band_y;
+    dr_surface_push_clip(d, dr_rect(0, band_y, s->w, band_h));
     for (int i = 0; i < n; i++) {
         DrRect r = shell_tile_rect(s, i);
-        if (r.y > s->h) break;
+        int visible = r.y + r.h > band_y && r.y < band_y + band_h;
         draw_tile(s, d, i, now);
+        if (!visible) {
+            /* une tuile hors champ ne se laisse pas cliquer : son rectangle
+             * sert aussi de zone chaude, on le vide. */
+            s->tiles[i].btn.r = dr_rect(0, 0, 0, 0);
+            s->tiles[i].sw.r  = dr_rect(0, 0, 0, 0);
+            continue;
+        }
         if (s->tiles[i].btn.hot)
             dr_fill_rrect_aa(d, r, dr_dp(DR_SHAPE_CORNER_TILE), dr_col_alpha(dr_col(s->th.text_primary), 10));
     }
+    dr_surface_pop_clip(d);
     /* pied de page */
     DrRect f = qs_footer_rect(s);
     int px = f.x + f.w - dr_dpi(16) - isz;
@@ -137,12 +169,22 @@ void shell_draw_qs(DrShell *s, DrSurface *d, float now) {
 }
 
 void shell_qs_press(DrShell *s, DrEvent *ev, float now) {
+    qs_sync_scroll(s);
+    dr_scroller_drag_start(&s->qsc, now);
+    s->qsc_last_dy = 0.f;
+    s->qsc_off0 = s->qsc.offset;
+    s->qs_scrolled = 0;
     s->qs_press_tile = -1;
+    int band_y = qs_tiles_top(s), band_bot = qs_band_bottom(s);
     for (int i = 0; i < s->ntiles; i++) {
         DrRect r = shell_tile_rect(s, i);
-        if (dr_rect_contains(r, (int)ev->x, (int)ev->y)) { s->qs_press_tile = i; s->tiles[i].btn.down = 1; }
+        /* une tuile sortie de la bande n'est pas peinte : elle ne doit
+         * pas non plus repondre a l'appui, sinon l'en-tete commanderait le
+         * Wi-Fi sans qu'on le voie changer */
+        int visible = r.y + r.h > band_y && r.y < band_bot;
+        if (visible && dr_rect_contains(r, (int)ev->x, (int)ev->y)) { s->qs_press_tile = i; s->tiles[i].btn.down = 1; }
         else s->tiles[i].btn.down = 0;
-        s->tiles[i].btn.hot = dr_rect_contains(r, (int)ev->x, (int)ev->y);
+        s->tiles[i].btn.hot = visible && dr_rect_contains(r, (int)ev->x, (int)ev->y);
     }
     if (dr_rect_contains(s->bright.r, (int)ev->x, (int)ev->y)) { s->qs_drag_bright = 1; s->bright.drag = 1; }
     s->qs_drag_y0 = ev->y;
@@ -159,12 +201,41 @@ static void qs_update_bright(DrShell *s, float x) {
 void shell_qs_drag(DrShell *s, DrEvent *ev, float now) {
     if (s->qs_drag_bright) { qs_update_bright(s, ev->x); return; }
     float dy = ev->y - s->qs_drag_y0;
+    if (s->qsc.min < 0.f) {
+        /* Scroll imbrique, comme dans SystemUI : la grille prend ce qu'elle
+         * peut, le reste remonte au volet.  Les deux gestes cohabitent donc
+         * dans le meme glisser — derouler six rangees puis replier d'un seul
+         * geste — au lieu de s'exclure (le premier jetait la liste a sa borne
+         * et ne laissait rien au panneau, ou l'inverse).
+         * Signe : la grille est posee a `rangee + offset`, donc le deplacement
+         * du doigt s'applique tel quel a l'offset. */
+        dr_scroller_drag_to(&s->qsc, dy - s->qsc_last_dy, now);
+        /* pas de band caoutchouc ici : le rebond appartient au volet.  Sans
+         * bornage, drag_to laisse l'offset depasser la borne, `moved` avale
+         * tout le geste et le panneau ne recoit plus rien. */
+        if (s->qsc.offset > 0.f) s->qsc.offset = 0.f;
+        else if (s->qsc.offset < s->qsc.min) s->qsc.offset = s->qsc.min;
+        s->qsc_last_dy = dy;
+        float moved = s->qsc.offset - s->qsc_off0;
+        if (fabsf(moved) > .35f) s->qs_scrolled = 1;
+        dy -= moved;
+    }
     if (fabsf(dy) > dr_dp(6)) s->qs = dr_clampf(s->qs0 + dy / (float)(s->h * .5f), 0, 1);
-    (void)now;
 }
 void shell_qs_release(DrShell *s, DrEvent *ev, float now) {
     s->bright.drag = 0;
     if (s->qs_drag_bright) { s->qs_drag_bright = 0; return; }
+    /* relache : -vy, pas +vy — dr_scroller_update integre offset -= vel*dt, et
+     * ici le contenu est pose a +offset : les deux signes doivent se rejoindre
+     * ou l'elan part a l'oppose du doigt (et remet la grille a zero). */
+    /* relache : -vy, pas +vy — dr_scroller_update integre `offset -= vel*dt`
+     * alors que le contenu est pose a +offset : sans cette Rencontre l'elan
+     * part a l'oppose du doigt et remet la grille a zero. */
+    if (s->qsc.min < -.5f && s->qs > .99f) dr_scroller_fling(&s->qsc, -ev->vy);
+    /* un glisser qui n'a fait que derouler la grille ne doit ni basculer la
+     * tuile sous le doigt, ni replier : le volet n'a pas bouge. */
+    if (s->qs_scrolled && fabsf(s->qs - s->qs0) < .02f) { s->qs_scrolled = 0; return; }
+    s->qs_scrolled = 0;
     if (fabsf(ev->y - s->qs_drag_y0) > dr_dpi(24)) {
         s->qs_drag_bright = 0;
         s->qs_target = s->qs > .55f ? 1 : 0;
@@ -275,9 +346,15 @@ void shell_draw_shade(DrShell *s, DrSurface *d, float now) {
     dr_icon_draw_in(d, "settings", dr_rect(s->w - dr_dpi(44), hb + dr_dpi(6), dr_dpi(24), dr_dpi(24)),
                     dr_col(s->th.text_primary));
     s->qs_settings.r = dr_rect(s->w - dr_dpi(52), hb, dr_dpi(44), dr_dpi(36));
-    for (int i = 0; i < s->nnotifs; i++) draw_notif(s, d, i, now);
-    /* pied */
+    /* les cartes restent dans leur bande : le pied « Tout effacer » a sa
+     * place, et une carte ne se plaque plus dessus (constate en 640x400 : la
+     * troisieme debordait sur le pied).  Sans defilement de la liste, ce qui
+     * ne rentre pas n'est pas accessible — limite assumee, docs/07.         */
     DrRect f = dr_rect(0, s->h - dshell_nav_rect(s).h - dr_dpi(48), s->w, dr_dpi(48));
+    int cardbot = f.y - dr_dpi(8);
+    dr_surface_push_clip(d, dr_rect(0, 0, s->w, cardbot < bot + 1 ? cardbot : bot + 1));
+    for (int i = 0; i < s->nnotifs; i++) draw_notif(s, d, i, now);
+    dr_surface_pop_clip(d);
     dr_text_center(d, dr_rect(dr_dpi(16), f.y, dr_dpi(140), f.h), "Tout effacer", (int)dr_sp(13), DR_MED,
                    dr_col(s->th.primary), dr_dp(.3f));
     s->notif_clear.r = dr_rect(dr_dpi(8), f.y, dr_dpi(160), f.h);

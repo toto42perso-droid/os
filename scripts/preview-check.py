@@ -52,6 +52,40 @@ def png_info(blob):
     return w, h
 
 
+def png_gray(raw, keep=None):
+    """Lignes d'un PNG 8 bits RVB ecrit par le serveur (filtre 0), en niveaux de
+    gris.  `keep` = (y0, y1) ne garde que ces rangees.  Pas de Pillow ici : le
+    serveur est le seul a encoder, et il n'utilise ni filtre ni interlacing."""
+    if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    i, idat, w, h = 8, b"", 0, 0
+    while i + 8 <= len(raw):
+        ln, typ = struct.unpack(">I4s", raw[i:i + 8])
+        body = raw[i + 8:i + 8 + ln]
+        if typ == b"IHDR":
+            w, h, depth, color = struct.unpack(">IIBB", body[:10])
+            if depth != 8 or color != 2:
+                return None
+        elif typ == b"IDAT":
+            idat += body
+        elif typ == b"IEND":
+            break
+        i += 12 + ln
+    import zlib
+    raw_rows = zlib.decompress(idat)
+    out, stride = [], w * 3
+    for y in range(h):
+        o = y * (stride + 1)
+        if raw_rows[o] != 0:            # filtre non nul : on ne sait pas lire
+            return None
+        row = raw_rows[o + 1:o + 1 + stride]
+        if keep and not (keep[0] <= y < keep[1]):
+            continue
+        out.append(bytes((row[k] * 299 + row[k + 1] * 587 + row[k + 2] * 114) // 1000
+                         for k in range(0, stride, 3)))
+    return out
+
+
 def loopback():
     """Un port libre sur 127.0.0.1, verifie par une connexion reelle.
 
@@ -187,6 +221,81 @@ def main():
         check("remonter replie tout",
               bool(closed) and closed.group(1) == "0" and closed.group(2) == "0",
               "  (%s)" % s3.split(" w=")[-1])
+
+        # --- la grille de tuiles deroule, et le pied garde sa place --------
+        # La reserve de la grille est calculee au rendu (elle depend de la
+        # bande) : on rend avant de lire l'etat, et on replace la liste en haut
+        # pour que les deux images capturees ne different que du deroulement.
+        cmd("scene qs")
+        cmd("drag 320 160 320 320 6")          # vers le haut de la liste
+        cmd("frame")
+        g0 = cmd("state")["answer"]
+        rest, _ = http(base + "/frame?drain=0")
+        # deux glissements courts : la reserve entiere serait depassee par un
+        # seul, et au-dela de la reserve le geste appartient au volet (il se
+        # replie) — c'est le contrat verifie plus haut, pas celui d'ici.
+        cmd("drag 320 300 320 240 6")
+        cmd("drag 320 300 320 240 6")
+        cmd("frame")
+        g1 = cmd("state")["answer"]
+        scroll, _ = http(base + "/frame?drain=0")
+        px = lambda a: (re.search(r"gridpx=(-?[\d.]+)/(-?[\d.]+)", a),
+                        re.search(r"qs=(\d+)", a))
+        m0, q0 = px(g0)
+        m1, q1 = px(g1)
+        check("la grille qui ne rentre pas a une reserve de deroulement",
+              m0 and m1 and float(m0.group(1)) == 0.0 and float(m0.group(2)) < -20.0
+              and float(m1.group(1)) < float(m0.group(2)) * .5,
+              "  (%s -> %s px, borne %s)" % (m0 and m0.group(1), m1 and m1.group(1),
+                                             m0 and m0.group(2)))
+        check("un glisser deplace la grille sans replier le volet",
+              q1 and int(q1.group(1)) > 90, "  (qs=%s, %.0f px deroules)"
+              % (q1 and q1.group(1), float(m1.group(1)) if m1 else 0.0))
+        # et la preuve par les images : ce qui deroule ne bouge pas ailleurs
+        a = png_gray(rest, (400 - 48 - 56, 400))
+        b = png_gray(scroll, (400 - 48 - 56, 400))
+        full_a, full_b = png_gray(rest), png_gray(scroll)
+        check("derouler ne peint plus par-dessus le pied ni la barre de nav",
+              a is not None and a == b, "  (%d rangees comparees)" % (len(a) if a else -1))
+        check("derouler change bien ce qui est a l'ecran",
+              full_a is not None and full_a != full_b,
+              "  (%d rangees differentes sur 400)" %
+              sum(1 for x, y in zip(full_a or [], full_b or []) if x != y))
+        # --- la ligne d'etat nomme ce qui est vraiment a l'ecran -----------
+        cmd("scene home")
+        cmd("settle 16")
+        s_top = cmd("state")["answer"]
+        cmd("scene qs")
+        cmd("frame")
+        s_qs = cmd("state")["answer"]
+        o_top = re.search(r"open=(\S+)", s_top)
+        o_qs = re.search(r"open=(\S+)", s_qs)
+        check("open= nomme le volet pose au-dessus de la scene",
+              o_top and o_qs and o_top.group(1) == "-" and o_qs.group(1) == "qs"
+              and "scene home" not in s_qs,
+              "  (%s puis %s)" % (o_top and o_top.group(1), o_qs and o_qs.group(1)))
+        cmd("scene home")
+        cmd("frame")
+        # --- le geste anime transporte bien plusieurs images ---------------
+        cmd("animate 1")
+        a = jget(base + "/cmd", {"line": "scene qs"})
+        n = int(a.get("queued") or 0)
+        digs, vnows = set(), []
+        for _ in range(min(n, 8)):
+            raw, hdr = http(base + "/frame?drain=1")
+            digs.add(hashlib.sha256(raw).hexdigest()[:12])
+            v = hdr.get("X-Vnow")
+            if v and v != "-":
+                vnows.append(float(v))
+        check("un geste anime livre une rafale d'images distinctes",
+              n >= 4 and len(digs) >= 3, "  (%d en file, %d images differentes)" % (n, len(digs)))
+        check("les images deroulees sont dans l'ordre du temps virtuel",
+              len(vnows) >= 3 and all(b > a for a, b in zip(vnows, vnows[1:])),
+              "  (%s)" % " ".join("%.0f" % v for v in vnows[:6]))
+        q = jget(base + "/queue")
+        check("GET /queue dit combien d'images restent a tirer",
+              "queued" in q and q["queued"] >= 0, "  (%s)" % q)
+        cmd("animate 0")
 
         before = cmd("state")["answer"]
         bits_before = re.search(r"tiles=(\d+)", before).group(1)

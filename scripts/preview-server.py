@@ -126,11 +126,16 @@ class Session:
         self.w = self.h = 0
         self.d = 1.0
         self.meta = {}
+        self.speed = 1.0                # repere du ralenti pour /stream
         self.cmd_lock = threading.RLock()      # start() et send() se tiennent la main
         self.last_answer_ms = 0.0
         self.cv = threading.Condition()
         self.seq = 0
         self.latest = None
+        # les frames d'un geste (animate 1) arrivent en rafale : sans file, la
+        # deuxieme ecrase la premiere avant que le navigateur l'ait vue, et le
+        # geste se lit comme un saut.  La file les garde dans l'ordre.
+        self.queue = deque(maxlen=32)
         self.answers = deque()
         self.reader = None
         self.last_use = 0.0
@@ -205,6 +210,8 @@ class Session:
                 p.terminate()
         with self.cv:
             self.latest = None
+            self.queue.clear()
+            self.meta.pop("queued", None)
             self.seq += 1
             self.cv.notify_all()
 
@@ -258,16 +265,25 @@ class Session:
                         break
                     t0 = time.time()
                     png = png_from_rgb(w, h, body)
-                    scene, app = f[5], " ".join(f[6:])
+                    # 8 champs depuis que la frame porte le temps virtuel : il
+                    # sert a cadencer /stream a la vitesse reels du geste.
+                    if len(f) >= 8:
+                        vnow, scene, app = float(f[5]), f[6], " ".join(f[7:])
+                    else:
+                        vnow, scene, app = None, f[5], " ".join(f[6:])
                     with self.cv:
-                        self.latest = (png, w, h, ms, scene, app, (time.time() - t0) * 1000.0)
+                        self.latest = (png, w, h, ms, scene, app, (time.time() - t0) * 1000.0, vnow)
+                        self.queue.append(self.latest)
                         self.seq += 1
                         # l'en-tete de frame porte deja scene/appli : pas besoin
                         # d'un aller-retour "state" supplementaire pour l'afficher
                         if self.alive():
                             # merge, pas remplacement : `tiles=` vient de "state"
                             self.meta.update({"scene": scene,
-                                              "app": app if app != "-" else None})
+                                              "app": app if app != "-" else None,
+                                              "render_ms": round(ms, 1),
+                                              "png_ms": round((time.time() - t0) * 1000.0, 1),
+                                              "queued": len(self.queue)})
                         self.cv.notify_all()
                 elif ln.startswith("AP "):
                     pass                                  # sortie de "apps" : ignoree ici
@@ -309,12 +325,25 @@ class Session:
             self.last_answer_ms = (time.time() - t0) * 1000.0
             return ans
 
-    def frame(self, last_seq=0, timeout=20.0):
-        """La derniere image (attend au plus `timeout` s qu'elle ait changee)."""
+    def frame(self, last_seq=0, timeout=20.0, drain=True):
+        """L'image suivante.
+
+        `drain` : une frame d'animation en file prime sur la derniere — c'est
+        l'ordre chronologique qui fait la fluidite.  Sans file, on attend la
+        prochaine image (ou `timeout` s'ecoule) puis on rend la derniere.
+        """
         with self.cv:
+            if drain and self.queue:
+                return self.queue.popleft(), self.seq
             if last_seq and self.seq == last_seq:
                 self.cv.wait_for(lambda: self.seq > last_seq or not self.alive(), timeout)
+            if drain and self.queue:
+                return self.queue.popleft(), self.seq
             return self.latest, self.seq
+
+    def queued(self):
+        with self.cv:
+            return len(self.queue)
 
     def status(self):
         return {"alive": self.alive(), "profile": self.prof, "w": self.w, "h": self.h,
@@ -323,20 +352,23 @@ class Session:
                 "scene": self.meta.get("scene"), "app": self.meta.get("app")}
 
     def poll_from(self, ans):
-        """Met a jour self.meta depuis une reponse "state" deja lue."""
-        m = re.match(r"OK (\S+) (\S+) w=(\d+) h=(\d+).*tiles=([01]*)", ans)
+        """Met a jour self.meta depuis une reponse "state" deja lue.
+
+        Merge, jamais remplacement : `render_ms`/`png_ms`/`queued` viennent du
+        lecteur de frames et l'en-tete "state" ne les connait pas — un
+        remplacement les effacait et le compteur « rendu » de la page restait a
+        son tiret.
+        """
+        m = re.match(r"OK (\S+) (\S+) w=(\d+) h=(\d+).*tiles=([01]*)"
+                     r"(?:.* open=(\S+))?", ans)
         if m:
-            self.meta = {"scene": m.group(1), "app": None if m.group(2) == "-" else m.group(2),
-                         "tiles": m.group(5), "raw": ans[3:]}
+            self.meta.update({"scene": m.group(1), "app": None if m.group(2) == "-" else m.group(2),
+                              "tiles": m.group(5), "raw": ans[3:],
+                              "open": (m.group(6) or "-").split()[0]})
 
     def poll_state(self):
         """Ligne d'etat complete (scene, appli, tuiles) -> self.meta."""
-        ans = self.send("state")
-        m = re.match(r"OK (\S+) (\S+) w=(\d+) h=(\d+).*tiles=([01]*)", ans)
-        if m:
-            self.meta = {"scene": m.group(1), "app": None if m.group(2) == "-" else m.group(2),
-                         "tiles": m.group(5), "raw": ans[3:]}
-        return ans
+        return self.poll_from(self.send("state"))
 
 SESSION = Session()
 atexit.register(SESSION.stop)
@@ -394,18 +426,35 @@ def render_cached(params):
 # -------------------------------------------------------------------- HTTP ---
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"          # keep-alive : un POST = 0 RTT de plus
+    # TCP_NODELAY.  Sans lui, chaque reponse sur une connexion garde en vie
+    # coutait ~44 ms de plus que son travail : les en-tetes partent dans une
+    # premiere write(), le corps dans une seconde, Nagle attend l'acquittement
+    # retarde du client.  Mesure : /cmd "state" passait de 0,3 ms (serveur) a
+    # 44,0 ms aller-retour.  Les deux remedes sont ici, parce que l'un ne
+    # remplace pas l'autre : desactiver Nagle, et n'ecrire qu'une fois.
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *a): pass
 
     def _send(self, code, body, ctype="application/json", extra=None):
-        self.send_response(code)
+        # Un seul write() pour l'en-tete et le corps : pas de petit segment qui
+        # puisse rester bloque par l'ACK retarde du client.
+        self.send_response_only(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "keep-alive")
         for k, v in (extra or {}).items(): self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        buf = bytearray(b"".join(self._headers_buffer or []))
+        buf += b"\r\n"
+        buf += body
+        self._headers_buffer = []
+        try:
+            self.wfile.write(bytes(buf))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True       # le navigateur est parti en cours
 
     def _file(self, path, ctype):
         try:
@@ -437,13 +486,19 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/frame":
                 if not SESSION.alive():
                     return self._send(409, json.dumps({"err": "pas de session"}).encode())
-                fr, _ = SESSION.frame()
+                drain = q.get("drain", ["1"])[0] not in ("0", "non", "no")
+                fr, _ = SESSION.frame(drain=drain)
                 if not fr:
                     return self._send(409, json.dumps({"err": "aucune frame rendue"}).encode())
                 return self._send(200, fr[0], "image/png", {"X-Scene": fr[4], "X-App": fr[5],
-                                                             "X-Render-Ms": "%.1f" % fr[3]})
+                                                             "X-Render-Ms": "%.1f" % fr[3],
+                                                             "X-Queue": str(SESSION.queued()),
+                                                             "X-Vnow": "%.1f" % fr[7] if fr[7] is not None else "-"})
             if u.path == "/stream":
-                return self._stream()
+                return self._stream(q)
+            if u.path == "/queue":
+                return self._send(200, json.dumps({"queued": SESSION.queued(),
+                                                    "alive": SESSION.alive()}).encode())
             if u.path == "/bench":
                 return self._bench(q)
             if u.path == "/shot":
@@ -488,7 +543,8 @@ class H(BaseHTTPRequestHandler):
                                            "sortie": out.strip()}).encode())
 
     # -- flux d'images -------------------------------------------------------
-    def _stream(self):
+    def _stream(self, q=None):
+        q = q or {}
         if not SESSION.alive():
             return self._send(409, json.dumps({"err": "pas de session — POST /session {\"action\":\"start\"}"}).encode())
         self.send_response(200)
@@ -496,7 +552,20 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
+        # cadence : les frames d'un geste sont emises le plus vite possible par
+        # le shell (2 a 4 ms chacune) mais representent 16,7 ms de temps virtuel.
+        # Les pousser telles quelles = 8 images en 30 ms, un flou.  On dort le
+        # delta de temps virtuel / `speed` : le volet se deploie en 267 ms vues.
+        speed = float(q.get("speed", [os.environ.get("DROID_STREAM_SPEED", "1")]
+                        )[0] or 1)
+        speed = max(.05, min(8.0, speed))
+        # un onglet qui arrive en retard ne doit pas rejouer la file entassee
+        # pendant qu'il se connectait : on repart de l'image la plus recente.
+        with SESSION.cv:
+            while len(SESSION.queue) > 1:
+                SESSION.queue.popleft()
         seq = 0
+        vprev = tprev = None
         try:
             while SESSION.alive():
                 fr, seq2 = SESSION.frame(seq)
@@ -505,10 +574,19 @@ class H(BaseHTTPRequestHandler):
                 seq = seq2
                 png, w, h = fr[0], fr[1], fr[2]
                 head = ('--droid\r\nContent-Type: image/png\r\nContent-Length: %d\r\n'
-                        'X-Droid-Scene: %s\r\nX-Droid-App: %s\r\nX-Droid-Ms: %.1f\r\n\r\n'
-                        % (len(png), fr[4], fr[5], fr[3])).encode()
+                        'X-Droid-Scene: %s\r\nX-Droid-App: %s\r\nX-Droid-Ms: %.1f\r\n'
+                        'X-Droid-Vnow: %s\r\n\r\n'
+                        % (len(png), fr[4], fr[5], fr[3],
+                           "%.1f" % fr[7] if fr[7] is not None else "-")).encode()
                 self.wfile.write(head + png + b"\r\n")
                 self.wfile.flush()
+                v = fr[7]
+                now = time.time()
+                if vprev is not None and v is not None and v > vprev:
+                    lag = (v - vprev) / 1000.0 / speed - (now - (tprev or now))
+                    if lag > 0:
+                        time.sleep(min(lag, .25))   # .25 : une pause, pas un gel
+                vprev, tprev = v, time.time()
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass                                  # l'onglet est parti : normal
         try:
@@ -565,8 +643,9 @@ class H(BaseHTTPRequestHandler):
                 # `tile wifi` n'en renvoie pas.  Coût mesure : 0,3 ms.
                 if not (out and " w=" in out[-1].get("answer", "")) and SESSION.alive():
                     SESSION.poll_state()
-                fr, seq = SESSION.frame(0, 0)
+                fr, seq = SESSION.frame(0, 0, drain=False)
                 return self._send(200, json.dumps({"reponses": out, "seq": seq,
+                                                   "queued": SESSION.queued(),
                                                    "state": SESSION.meta}).encode())
             if u.path in ("/tap", "/render"):
                 q = {k: [str(v)] for k, v in body.items() if not isinstance(v, list)}

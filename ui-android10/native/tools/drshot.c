@@ -160,8 +160,11 @@ static void sv_frame(Serve *v) {
     float t = ms_now();
     dshell_render(v->s, v->d, *v->now);
     long len = (long)v->d->w * v->d->h * 3;
-    printf("FR %d %d %ld %.1f %s %s\n", v->d->w, v->d->h, len, ms_now() - t,
-           sc_name(v->s), ap_name(v->s));
+    /* <temps virtuel> est la 6e champ : le client qui veut defiler les images
+     * a leur vitesse reelle (un volet qui se deploie en 267 ms) en a besoin --
+     * sans lui, 16 frames arrivees en 70 ms se lisent 4 fois trop vite. */
+    printf("FR %d %d %ld %.1f %.1f %s %s\n", v->d->w, v->d->h, len, ms_now() - t,
+           *v->now, sc_name(v->s), ap_name(v->s));
     fflush(stdout);
     emit_rgb(v->d, stdout);
     fflush(stdout);
@@ -220,10 +223,26 @@ static int serve(DrShell *s, DrSurface *d, float *now) {
             char bits[16];
             for (int i = 0; i < s->ntiles && i < 15; i++) bits[i] = (char)('0' + (s->tiles[i].on ? 1 : 0));
             bits[s->ntiles < 15 ? s->ntiles : 15] = 0;
-            sv_answer(&v, "%s %s w=%d h=%d locked=%d drawer=%d shade=%d qs=%d recents=%d anim=%d settle=%d tiles=%s",
+            /* grid = pourcentage de deroulement de la grille de tuiles (0 = en
+             * haut, 100 = derniere rangee visible) : sans lui, un client ne
+             * peut pas savoir si son glisser a deroule ou replie. */
+            /* listpx = meme chose pour la liste du tiroir : sans ces deux
+             * chiffres, un glisser qui saute a sa borne et un glisser qui suit
+             * le doigt se ressemblent sur une seule capture finale. */
+            int grid = s->qsc.min < -.5f ? (int)(-s->qsc.offset * 100.f / -s->qsc.min + .5f) : 0;
+            grid = dr_clampi(grid, 0, 100);
+            /* open = ce qui est pose au-dessus de la scene : `scene home` avec
+             * le volet ouvert est une phrase vraie mais inutilisable, et c'est
+             * ce que la page affichait. */
+            const char *op = s->power_menu ? "power" : s->locked ? "lock"
+                         : s->qs > .5f ? "qs" : s->recents > .5f ? "recents"
+                         : s->drawer > .5f ? "drawer" : s->shade > .5f ? "shade" : "-";
+            sv_answer(&v, "%s %s w=%d h=%d locked=%d drawer=%d shade=%d qs=%d recents=%d anim=%d settle=%d tiles=%s grid=%d gridpx=%.0f/%.0f gridbusy=%d listpx=%.0f/%.0f open=%s",
                       sc_name(s), ap_name(s), d->w, d->h, s->locked,
                       (int)(s->drawer * 100), (int)(s->shade * 100), (int)(s->qs * 100),
-                      (int)(s->recents * 100), v.animate, v.settle, bits);
+                      (int)(s->recents * 100), v.animate, v.settle, bits, grid,
+                      s->qsc.offset, s->qsc.min, dr_scroller_busy(&s->qsc),
+                      s->dsc.offset, s->dsc.min, op);
         }
         else if (!strcmp(cmd, "animate") || !strcmp(cmd, "settle")) {
             gest = 0;

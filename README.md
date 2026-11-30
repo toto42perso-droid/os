@@ -8,7 +8,7 @@ sans GPU, sans cmake, sans dépendance externe**.
 
 ```
 make          # bibliothèque + shell + 23 applis + outil de rendu
-make check    # 26 unités compilées sans diagnostic, cohérence des assets, 19 contrôles de l'aperçu
+make check    # 26 unités compilées sans diagnostic, cohérence des assets, 27 contrôles de l'aperçu
 make preview  # le shell piloté depuis le navigateur (vrai compositeur, pas une maquette)
 ```
 

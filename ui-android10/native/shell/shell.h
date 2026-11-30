@@ -65,11 +65,15 @@ typedef struct DrShell {
     /* tiroir */
     float drawer, drawer_target, drawer_press_y;
     DrScroller dsc;
+    float dsc_last_dy;           /* le glisser porte un increment, pas un cumul */
 
     /* notifications + reglages rapides */
     float shade, shade_target, qs, qs_target;
     float shade0, shade_drag_y0, qs0, qs_drag_y0;
     int   qs_press_tile, notif_press;
+    DrScroller qsc;              /* defilement de la grille de tuiles            */
+    float qsc_paint, qsc_last_dy, qsc_off0;
+    int   qs_scrolled;           /* le geste a fait bouger la grille              */
     float shade_scroll0[4], notif_drag_idx, notif_drag_dx;
     int   shade_drag, qs_drag_bright, qs_edit;
     DrTile tiles[12];

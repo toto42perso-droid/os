@@ -67,6 +67,12 @@ de tampon de saisite et aucun clavier physique n'est cablé vers la liste (voir
 c'est la recherche plein texte du corpus local dans `Navigateur` et `Documents`,
 qui tapent sur de vraies données.
 
+Le défilement de la liste suit le doigt : l'évènement pointeur porte le
+déplacement **cumulé** depuis l'appui, c'est l'incrément qui est donné au
+scroller (`dsc_last_dy`) — le cumul rejette la liste à sa borne dès la deuxième
+image.  Un glissement vers le haut ne ferme la feuille qu'une fois la liste à
+son bout (`dsc.offset <= dsc.min`), sinon parcourir vingt-trois applis serait
+impossible sans un deuxième geste.
 ## Volet de notifications, réglages rapides
 
 Un glissement **vers le bas** depuis la barre d'état ouvre le volet ; un
@@ -86,9 +92,20 @@ Les douze tuiles rapides, dans l'ordre : `wifi`, `bt`, `dnd`, `hotspot`,
 `airplane`, `location`, `saver`, `rotation`, `theme`, `cast`, `torch`, `sleep`.
 Chacune a un libellé, un sous-titre état-éteint et un sous-titre état-allumé
 (« Wi-Fi · Freebox-5G », « Bluetooth · Désactivé »…), un commutateur tweené et
-son ondulation.  La **grille de tuiles s'auto-ajuste** : taille choisie pour
-remplir la largeur sans coupure, d'où la même image propre en 800×480 et en
-1080×1920.  `dshell_tile_apply` agit pour de vrai sur ce que le shell contrôle :
+son ondulation.  La **grille de tuiles s'auto-ajuste** : hauteur calculée pour
+remplir la largeur sans coupure, plafonnée à `DR_SYSTEM_UI_QS_TILE_H`, plancher
+de 44 dp — donc douze tuiles lisibles en 800×480 comme en 1080×1920.
+
+Six rangées de 44 dp ne rentrent pas entre l'en-tête du volet et son pied sur un
+cadre court : la grille est **bornée à sa bande** (`qs_tiles_top` …
+`qs_band_bottom`) et **déroule** ce qui déborde (`s->qsc`, un `DrScroller`
+ordinaire).  Le défilement est **imbriqué** : le glisser donne d'abord à la
+grille ce qu'elle peut prendre, le reste remonte au volet (`qs`) — dérouler six
+rangées puis replier le panneau se fait dans le même geste, comme dans
+SystemUI.  Une tuile sortie de la bande n'est pas peinte et son rectangle chaud
+est vidé (sinon l'en-tête commanderoit le Wi-Fi sans qu'on la voie).  Avant
+cela, la sixième rangée était dessinée **par-dessus** le pied de volet et la
+barre de navigation, et restait donc inatteignable.  `dshell_tile_apply` agit pour de vrai sur ce que le shell contrôle :
 `theme` installe un autre `DrTheme`, `wifi`/`bt`/`dnd` modifient les icônes de
 la barre d'état et le mode « ne pas déranger » du volet, les autres sont des
 états que l'interface maintient (aucun démon radio n'est piloté ici).

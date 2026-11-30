@@ -49,10 +49,56 @@ Dans l'ordre où ils apparaissent :
   page ne propose pas (`drag 540 40 540 700 12`, `notif`, `env DROID_X=1`) ;
 * **le bouton « continu »** — envoie `frame` toutes les 120 ms : les animations
   en cours se déroulent et l'horloge avance.  Sans lui, une image est rendue
-  par commande, ce qui suffit à voir le résultat de chaque geste.
+  par commande, ce qui suffit à voir le résultat de chaque geste ;
+* **la case « animer les gestes »** — bascule la session en `animate 1` et
+  branche l'image sur `/stream` : un geste produit alors seize frames, que le
+  serveur cadence à la vitesse réelle du shell.  Un sélecteur donne 1×, 0,5×,
+  0,25× (ralenti) ou 2×.
 
-Deux compteurs rendent le trajet mesurable : l'aller-retour HTTP (ms) et le
-temps de composition annoncé par `drshot` sur l'entête de la frame.
+Trois compteurs rendent le trajet mesurable : l'aller-retour HTTP (ms), le temps
+de composition annoncé par `drshot` (`X-Render-Ms`) et le temps d'encodage PNG
+du serveur.  La ligne d'état de la page ajoute « file » : le nombre d'images
+d'animation encore à tirer.
+
+## Latence et fluidité, mesurées
+
+Médiane de quarante mesures sur une connexion gardée en vie, session 640×400
+@1, même machine, avant/après avoir corrigé le serveur.  Tout est mesuré dans
+un seul processus avec une seule connexion gardée en vie : lancer `curl` par
+mesure ajoute 4 à 6 ms de fork+exec, ce qui efface le signal autant que le
+50 ms qu'on cherche :
+
+| chemin | avant | après |
+|---|---|---|
+| `GET /` (la page seule) | 44,00 ms | **0,15 ms** |
+| `POST /cmd state` (aucune image) | 44,00 ms | **0,35 ms** |
+| `POST /cmd tap` | 49,98 ms | **5,90 ms** |
+| `POST /cmd tap` + `GET /frame` | 51,60 ms | **5,99 ms** |
+
+Les 44 ms ne venaient pas du rendu — le serveur mettait 0,18 ms à répondre à
+`GET /` une fois corrigé.  Elles venaient de **Nagle** : `BaseHTTPRequestHandler`
+écrit l'en-tête dans un `write()` et le corps dans un autre, sur une connexion
+qu'il garde ouverte, et l'algorithme attend l'acquittement retardé du client
+avant d'émettre le second segment.  D'où les deux lignes dans `class H` :
+`disable_nagle_algorithm = True` et un `_send` qui envoie en-tête et corps
+d'un seul `write`.  Cinq cents requêtes plus tard, le plancher n'est jamais
+réapparu.
+
+Ce qui reste est du travail réel : 1,0 ms de composition pour une image qui ne
+change rien, 7 à 13 ms quand le geste redessine les couches (volet, tiroir), et
+2 ms d'encodage PNG pour 640×400 — `X-Render-Ms` et `png_ms` les donnent l'un
+et l'autre, que le mode capture paie aussi.
+Le protocole ne renvoie pas l'image dans la réponse de `/cmd` — deux requêtes
+sont nécessaires, et c'est précisément ce que supprime `/stream`.
+
+**Fluidité.** Un geste ne doit pas être une image mais seize, sinon le volet
+parait *sauter* : `animate 1` rend une frame par image d'animation, la file du
+serveur les garde dans l'ordre (une seule variable « dernière image » faisait
+que la deuxième écrasait la première avant que le navigateur l'ait vue), et
+`/stream` attend le delta de temps virtuel entre deux images avant d'écrire la
+suivante.  Mesuré sur un `scene qs` : seize frames espacées de 16,7 ms de temps
+virtuel arrivent à 16,8 ms d'intervalle réel — 217 ms de geste vues en 216 ms,
+et 647 ms en `speed=0.25`.
 
 ## Les deux modes du serveur
 
@@ -60,14 +106,16 @@ temps de composition annoncé par `drshot` sur l'entête de la frame.
 |---|---|---|
 | processus | un seul `drshot --serve`, vivant | un `drshot` par demande |
 | état | persiste (scène, applis ouvertes, tuiles, animations) | reconstruit à chaque fois |
-| latence mesurée, 640x400 | 13-30 ms par geste, 0,3 ms pour `state` | 116-128 ms par rendu complet |
+| latence mesurée, 640x400 | 6,0 ms par geste (74 ms en `animate 1`), 0,35 ms pour `state` | 116-128 ms par rendu complet |
 | commande | « Démarrer » | onglet « mode capture » |
 
 Un geste rend **une** image à l'état reposé : la session démarre avec
 `animate 0` et `settle 16`, soit seize frames de temps virtuel (~267 ms, la
 durée des animations Material) puis une seule image.  Taper `animate 1` dans la
-console donne au contraire seize frames par geste — c'est 100 ms par commande,
-et c'est ce qu'on veut seulement pour regarder une animation se dérouler.
+console donne au contraire seize frames par geste — 74 ms mesurées contre
+6,0 ms, pour 1,7 Mo de PNG par geste — et c'est ce qu'on veut seulement pour
+regarder une animation se dérouler : c'est exactement ce que fait la case
+« animer les gestes ».
 
 Le mode capture garde la sémantique historique (`GET /shot?scene=qs&tap=…`) :
 les gestes sont **empilés** dans la requête puisque rien n'est retenu entre
@@ -81,8 +129,9 @@ deux.  Le mode session, lui, n'a pas besoin de cette pile — c'est tout l'inté
 | `/session` | GET | — | `{alive, profile, w, h, density, seq, scene, app}` |
 | `/session` | POST | `{"action":"start","profile":"tablet","scale":0.5}` ou `{"action":"stop"}` | l'état ci-dessus |
 | `/cmd` | POST | `{"line":"tap 400 300"}` ou `{"lines":["scene qs","tile wifi"]}` | `{"reponses":[{line,answer,ms}], seq, state}` — si la dernière commande n'était pas `state`, le serveur en envoie un (0,3 ms) pour que les tuiles soient à jour |
-| `/frame` | GET | — | le PNG de la dernière image rendue (`X-Scene`, `X-App`, `X-Render-Ms`) |
-| `/stream` | GET | — | `multipart/x-mixed-replace`, un PNG par rendu |
+| `/frame` | GET | `[?drain=0]` | le PNG d'une image rendue (`X-Scene`, `X-App`, `X-Render-Ms`, `X-Queue`, `X-Vnow`) ; `drain=1` par défaut tire la **plus ancienne** image encore en file, `drain=0` rend la dernière |
+| `/stream` | GET | `[?speed=1]` | `multipart/x-mixed-replace`, un PNG par rendu, cadencé sur le temps virtuel ; `speed=0.25` = ralenti |
+| `/queue` | GET | — | `{queued, alive}` : images d'animation encore à tirer |
 | `/shot` | GET | `profile scene app light tap drag settle size density` | un PNG |
 | `/bench` | GET | `frames profile scene` | les mesures `drshot --bench` |
 | `/apps`, `/tokens`, `/tokens.css` | GET | — | registre, jetons de design |
@@ -99,12 +148,15 @@ Une ligne par commande sur stdin, sur stdout des images puis **toujours** une
 ligne de réponse.  Le découpage est trivial à relire :
 
 ```
-FR <largeur> <hauteur> <octets> <ms> <scene> <appli>\n<rgb24 brut>
+FR <largeur> <hauteur> <octets> <ms> <ms virtuel> <scene> <appli>\n<rgb24 brut>
 OK <message>\n                     (ou ERR <message>\n)
 ```
 
 `<rgb24>` fait exactement `largeur*hauteur*3` octets, **sans saut de ligne
-final** — c'est `<octets>` qui borne la lecture, pas un délimiteur.  Les
+final** — c'est `<octets>` qui borne la lecture, pas un délimiteur.
+`<ms virtuel>` est l'horloge de la scène au moment du rendu : c'est lui que
+`/stream` utilise pour cadencer les images, et sans lui seize frames émises en
+30 ms se liraient neuf fois trop vite.  Les
 lignes `OK`/`ERR` portent l'état, jamais l'image : un client qui n'affiche que
 la dernière image ignore les `FR` sans rien casser.
 
@@ -126,7 +178,12 @@ la dernière image ignore les `FR` sans rien casser.
 | `tick N` | avance de N images de temps, **sans** rendre |
 | `settle N` | images d'animation rendues après un geste (0 à 60, défaut 8) |
 | `animate 0\|1` | 1 = une image par image d'animation, 0 = la seule image finale |
-| `state` | scène, appli, taille, verrou, `drawer/shade/qs/recents` en centièmes, `tiles=` en bits |
+| `state` | scène, appli, taille, verrou, `drawer/shade/qs/recents` en centièmes, `tiles=` en bits, `grid=`/`gridpx=` (défilement de la grille de tuiles) et `listpx=` (celui du tiroir), `open=` — le volet réellement posé au-dessus de la scène (`shade`, `qs`, `drawer`, `recents`, `lock`, `power`, ou `-`) |
+
+`scene home` avec le volet ouvert est une phrase vraie et inutilisable : c'est
+`open=` qui dit ce que l'on voit, et la page l'affiche à côté de la scène.  Le
+compteur « rendu » de la page vient du même coup de `X-Render-Ms`, et non plus
+d'un tiret permanent.
 | `shot F.png`, `ppm F.ppm` | écrivent la dernière image rendue |
 | `help`, `quit` | liste des commandes, fin de session |
 

@@ -88,12 +88,7 @@ void shell_drawer_tap(DrShell *s, DrEvent *ev, float now) {
     int i = ((int)ev->y - y0 + (int)(-s->dsc.offset)) / rowh;
     if ((int)ev->y < y0) { return; }
     int idx = dr_app_alpha_index(i);
-    if (idx >= 0) {
-        int isz = dr_dpi(36);
-        DrRect r = dr_rect(0, y0 + i * rowh - (int)s->dsc.offset - c.y + c.y, s->w, rowh);
-        (void)isz; (void)r;
-        dshell_open_app(s, dr_app_pkg(idx));
-    }
+    if (idx >= 0) dshell_open_app(s, dr_app_pkg(idx));
     (void)now;
 }
 

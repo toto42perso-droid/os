@@ -445,7 +445,8 @@ int dshell_needs_paint(DrShell *s) {
     if (s->page_drag || s->shade_drag || s->qs_drag_bright || s->qs_edit ||
         s->recents_drag || s->lock_drag) return 1;
     if (fabsf(s->psc.offset - s->psc_paint) > .01f ||
-        fabsf(s->dsc.offset - s->dsc_paint) > .01f) return 1;
+        fabsf(s->dsc.offset - s->dsc_paint) > .01f ||
+        fabsf(s->qsc.offset - s->qsc_paint) > .01f || s->qs_scrolled) return 1;
     if (tw_moving(&s->bright.tw)) return 1;
     for (int i = 0; i < s->ntiles; i++)
         if (tw_moving(&s->tiles[i].sw.tw) || tw_moving(&s->tiles[i].btn.ripple)) return 1;
@@ -469,6 +470,7 @@ void dshell_render(DrShell *s, DrSurface *dst, float now) {
     s->last_paint_ms = now;
     if (s->paint_hold > 0) s->paint_hold--;
     s->psc_paint = s->psc.offset; s->dsc_paint = s->dsc.offset;
+    s->qsc_paint = s->qsc.offset;
     s->power_paint = s->power_menu; s->tasksel_paint = s->tasksel;
     render_wallpaper(s);
     render_home_layer(s);
@@ -618,7 +620,18 @@ int dshell_event(DrShell *s, DrEvent *ev, float now) {
         case DR_EV_LONGPRESS: shell_qs_longpress(s, ev); break;
         case DR_EV_UP: case DR_EV_TAP: shell_qs_release(s, ev, now); break;
         case DR_EV_SWIPE:
-            if (ev->dy < -dr_dp(20)) { s->qs_target = 0; s->shade_target = 1; }
+            if (ev->dy < -dr_dp(20)) {
+                /* un coup vers le haut trouve la grille videe de sa reserve
+                 * AVANT de replier le volet : sinon le plus rapide des gestes
+                 * est aussi le seul qui fait sauter six rangees d'un coup. */
+                if (s->qsc.min < -.5f && s->qsc.offset > s->qsc.min + 1.f)
+                    dr_scroller_fling(&s->qsc, -ev->vy);
+                else if (s->qs <= .55f || s->qsc.min >= -.5f)
+                    { s->qs_target = 0; s->shade_target = 1; }
+                /* sinon : le volet n'a pas ete tire assez loin pour meriter sa
+                 * fermeture, et la grille est deja au bout — on ne fait rien,
+                 * le tween de `qs` reprend la main au relache. */
+            }
             break;
         default: break;
         }
@@ -708,12 +721,29 @@ int dshell_event(DrShell *s, DrEvent *ev, float now) {
     }
     /* --- tiroir --- */
     if (s->scene == SC_DRAWER) {
-        if (ev->type == DR_EV_DOWN) { dr_scroller_drag_start(&s->dsc, now); s->drawer_press_y = ev->y; }
-        else if (ev->type == DR_EV_MOVE || ev->type == DR_EV_DRAG) dr_scroller_drag_to(&s->dsc, -ev->dy, now);
+        if (ev->type == DR_EV_DOWN) {
+            dr_scroller_drag_start(&s->dsc, now); s->drawer_press_y = ev->y; s->dsc_last_dy = 0.f;
+        }
+        /* l'evenement porte le deplacement CUMULE depuis l'appui : ce qui se
+         * donne au scroller est l'increment, sinon chaque image repeint le
+         * total et la liste saute d'un coup a ses bornes. */
+        else if (ev->type == DR_EV_MOVE || ev->type == DR_EV_DRAG) {
+            /* le contenu de la feuille est pose a `top + dsc.offset` (blit) et
+             * le hit-test de la rangee i est y0 + i*rowh + offset : le doigt
+             * monte, offset baisse.  Le signe etait a l'envers — un glisser
+             * vers le haut faisait descendre la liste, et le band caoutchouc
+             * se declenchait en haut de la liste au lieu du bas. */
+            dr_scroller_drag_to(&s->dsc, ev->dy - s->dsc_last_dy, now);
+            s->dsc_last_dy = ev->dy;
+        }
         else if (ev->type == DR_EV_UP || ev->type == DR_EV_TAP || ev->type == DR_EV_SWIPE) {
             dr_scroller_fling(&s->dsc, -ev->vy);
             if (fabsf(ev->dy) < dr_dp(10) && ev->type != DR_EV_SWIPE) shell_drawer_tap(s, ev, now);
-            else if (ev->dy < -dr_dp(70) || ev->vy < -1400) { s->drawer_target = 0; s->scene = SC_HOME; }
+            /* vers le haut = fermer, mais seulement quand la liste n'a plus de
+             * reserve sous le doigt : sinon le geste qui sert a parcourir les
+             * applis ferme le tiroir au premier glisser. */
+            else if ((ev->dy < -dr_dp(70) || ev->vy < -1400) && s->dsc.offset <= s->dsc.min + 1.f)
+                { s->drawer_target = 0; s->scene = SC_HOME; }
             if (ev->type == DR_EV_SWIPE) dr_scroller_anim_to(&s->dsc, s->dsc.offset, 120, DR_EASE_DECELERATE);
         }
         return 1;
@@ -797,6 +827,7 @@ void dshell_tick(DrShell *s, float now) {
     anim1(&s->pagef, s->page_target, dt, DR_MOTION_PAGE_SWAP);
     if (!s->page_drag) dr_scroller_update(&s->psc, now);
     if (s->scene == SC_DRAWER) dr_scroller_update(&s->dsc, now);
+    if (s->qs > .5f) dr_scroller_update(&s->qsc, now);
     for (int i = 0; i < s->ntiles; i++) dr_tween_value(&s->tiles[i].sw.tw, now);
     if (s->app && s->appdef && s->appdef->tick) s->appdef->tick(s->app, now);
     for (int i = 0; i < s->ntasks; i++) if (s->tasks[i].stale) shell_render_thumb(s, &s->tasks[i]);
@@ -876,6 +907,7 @@ DrShell *dshell_new(int w, int h, float density, int dark) {
     s->nav_gestures = getenv("DROID_NAV") && !strcmp(getenv("DROID_NAV"), "gesture");
     dr_scroller_init(&s->psc, -(float)(s->npages - 1) * w, 0);
     dr_scroller_init(&s->dsc, 0, 0);
+    dr_scroller_init(&s->qsc, 0, 0);   /* bornes recalees a chaque paint */
     init_tiles(s);
     s->bright.value = s->st.brightness_pct / 100.f;
     apply_backlight(s->st.brightness_pct);      /* etat lu ou force a l'entree */
